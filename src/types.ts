@@ -5,9 +5,16 @@ export interface MotionToken {
   value: number | string;
 }
 
+/**
+ * What to do with Tailwind's default palette (`bg-red-500`) when your theme does not define that colour.
+ * "ignore" (the default) leaves it alone, as before; "flag" reports it like any other off-system colour.
+ */
+export type TailwindDefaultsMode = "ignore" | "flag";
+
 export interface GroundTruth {
   tokens: TokenMap;
   motion: MotionToken[];
+  tailwindDefaults?: TailwindDefaultsMode;
 }
 
 // Maps a component-name pattern (matched against each scanned file's
@@ -52,9 +59,16 @@ export interface Finding {
   // state finding, which needs a human to add real handling, not a
   // value swap.
   suggestion?: string;
+  // Set when the colour is one of Tailwind's own defaults that the theme does not define (`bg-red-500`,
+  // or a compiled `var(--color-red-500)`), and `defaultToken` names it. Only present in "flag" mode.
+  origin?: "tailwind-default";
+  defaultToken?: string;
 }
 
 export interface ScanResult {
   findings: Finding[];
   filesScanned: number;
+  // How many Tailwind default colour uses were left out of the findings because tailwindDefaults is
+  // "ignore". Only set when it is more than zero.
+  tailwindDefaultsIgnored?: number;
 }

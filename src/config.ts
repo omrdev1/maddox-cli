@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { homedir } from "node:os";
+import type { TailwindDefaultsMode } from "./types.js";
 
 export const CONFIG_FILE = "maddox.config.json";
 
@@ -14,12 +15,13 @@ export interface MaddoxConfig {
   tokensStudio?: string;
   exclude: string[];
   project: string;
+  tailwindDefaults?: TailwindDefaultsMode;
 }
 
 export class ConfigError extends Error {}
 
 const PATH_KEYS = ["theme", "source", "motion", "states", "tokensStudio"] as const;
-const KNOWN_KEYS = new Set<string>([...PATH_KEYS, "exclude", "project"]);
+const KNOWN_KEYS = new Set<string>([...PATH_KEYS, "exclude", "project", "tailwindDefaults"]);
 
 /** Walks up from `startDir` to the nearest config file, stopping at the repository root. */
 export function findConfig(startDir: string): string | null {
@@ -93,6 +95,10 @@ export function loadConfig(configPath: string): MaddoxConfig {
     throw new ConfigError(`"project" must be a string in ${CONFIG_FILE}.`);
   }
 
+  if (body.tailwindDefaults !== undefined && body.tailwindDefaults !== "ignore" && body.tailwindDefaults !== "flag") {
+    throw new ConfigError(`"tailwindDefaults" must be "ignore" or "flag" in ${CONFIG_FILE}.`);
+  }
+
   return {
     root,
     theme: paths.theme!,
@@ -102,5 +108,6 @@ export function loadConfig(configPath: string): MaddoxConfig {
     tokensStudio: paths.tokensStudio,
     exclude: (body.exclude as string[] | undefined) ?? [],
     project: (body.project as string | undefined) ?? basename(root),
+    ...(body.tailwindDefaults ? { tailwindDefaults: body.tailwindDefaults as TailwindDefaultsMode } : {}),
   };
 }

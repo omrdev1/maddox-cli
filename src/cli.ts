@@ -12,7 +12,7 @@ import {
   loadGroundTruthWithFigma,
   loadStateContract,
 } from "./core.js";
-import { comparisonText, dashboardRunUrl, summarize, toJson, toMarkdown, toText, type ScanComparison, type ScanSummary } from "./format.js";
+import { comparisonText, dashboardRunUrl, summarize, tailwindDefaultsNote, toJson, toMarkdown, toText, type ScanComparison, type ScanSummary } from "./format.js";
 import { detectGitContext, type GitContext } from "./gitContext.js";
 import { checkText, runCheck } from "./check.js";
 import { suggestTokens, themeSnippet } from "./suggestTokens.js";
@@ -315,6 +315,10 @@ async function main() {
         "Test, spec and story files are skipped by default.\n" +
         "  With a maddox.config.json in the project ({\"theme\": \"app/globals.css\", \"source\": \"app\"}), run " +
         "`maddox` with no paths; flags still override it.\n" +
+        "  --tailwind-defaults ignore|flag: with `flag`, Tailwind's own default colours that your theme does not " +
+        "define (bg-red-500, text-white, or a compiled var(--color-red-500)) are reported like any other off-system " +
+        "colour. The default, `ignore`, leaves them out and prints a note when there are some. Also settable as " +
+        "\"tailwindDefaults\" in maddox.config.json.\n" +
         "  --suggest-tokens [--min-uses N] lists colours used N or more times (default 5) that your theme " +
         "doesn't name, as a ready-to-paste @theme block with the score you'd get by adding them.\n" +
         "  maddox check <file> [--stdin] [--format text|json] checks one file (or proposed content on stdin) " +
@@ -348,6 +352,13 @@ async function main() {
 
   const tokensStudioPath = flagValue("--tokens-studio") ?? config?.tokensStudio;
 
+  const tailwindDefaultsFlag = flagValue("--tailwind-defaults");
+  if (tailwindDefaultsFlag !== undefined && tailwindDefaultsFlag !== "ignore" && tailwindDefaultsFlag !== "flag") {
+    console.error(`\nInvalid --tailwind-defaults "${tailwindDefaultsFlag}". Use: ignore or flag.`);
+    process.exit(SCAN_ERROR);
+  }
+  const tailwindDefaults = tailwindDefaultsFlag ?? config?.tailwindDefaults;
+
   const figmaFileKey = flagValue("--figma-file");
   let groundTruth;
   if (figmaFileKey) {
@@ -376,6 +387,8 @@ async function main() {
   } else {
     groundTruth = loadGroundTruth(themeCssPath, motionTokens, tokensStudioPath);
   }
+
+  if (tailwindDefaults) groundTruth = { ...groundTruth, tailwindDefaults };
 
   if (!hasUsableGroundTruth(groundTruth)) {
     console.error(
@@ -450,10 +463,12 @@ async function main() {
   if (format === "json") {
     console.log(suggestions ? JSON.stringify({ ...JSON.parse(toJson(summary)), suggestedTokens: suggestions }, null, 2) : toJson(summary));
   } else if (format === "markdown") {
-    console.log(toMarkdown(summary, { dashboardUrl: uploaded?.runUrl, comparison: uploaded?.comparison }));
+    console.log(toMarkdown(summary, { dashboardUrl: uploaded?.runUrl, comparison: uploaded?.comparison, tailwindDefaultsIgnored: result.tailwindDefaultsIgnored }));
   } else {
     console.log(toText(summary));
   }
+  // A note, never part of the report itself, so JSON and text output stay exactly as before.
+  if (result.tailwindDefaultsIgnored && format !== "markdown") console.error(`\n${tailwindDefaultsNote(result.tailwindDefaultsIgnored)}`);
   if (suggestions && format !== "json") {
     if (suggestions.tokens.length === 0) {
       console.log("\nNo suggested tokens: no unnamed colour is used often enough.");

@@ -31,6 +31,7 @@ Options:
 - `--fail-below <0-100>` — exit non-zero if the drift health score falls below this threshold; omit to never fail (unless your workspace has [central rules](#central-rules-scale))
 - `--api-key <key>` — upload the result to Maddox Cloud (see below); the `MADDOX_API_KEY` environment variable does the same and is the safer choice, because a flag value can end up in shell history
 
+- `--tailwind-defaults ignore|flag` — whether to report Tailwind's own default colours that your theme does not define (default: `ignore`; see [Tailwind default colours](#tailwind-default-colours))
 - `--exclude <glob>` — skip matching files or directories (repeatable); a `.maddoxignore` file in the target directory (one glob per line) is applied too. Test, spec, story and mock files are skipped by default.
 
 ### Project config
@@ -45,7 +46,8 @@ Put a `maddox.config.json` at your project root and run `npx maddox-engine` with
   "states": "state-contract.json",
   "tokensStudio": "tokens.json",
   "exclude": ["legacy/**"],
-  "project": "web"
+  "project": "web",
+  "tailwindDefaults": "flag"
 }
 ```
 
@@ -170,6 +172,19 @@ const palette = [
 
 const brand = "#123456"; // maddox-ignore
 ```
+
+### Tailwind default colours
+
+Tailwind ships a palette of its own (`red-500`, `zinc-700`, `white`). If your design system defines its own colours, a class such as `bg-red-500` or `text-white` quietly steps outside it, and by default Maddox does not report that: many projects use Tailwind's palette on purpose, and counting it would change their score.
+
+Turn it on with `"tailwindDefaults": "flag"` in `maddox.config.json`, `--tailwind-defaults flag`, or the Action's `tailwind-defaults: flag`. Then, for every colour utility (`bg-`, `text-`, `border-`, `ring-`, `fill-`, `stroke-`, gradient stops and the rest, with any variants and opacity, in source and `@apply`) and every compiled `var(--color-red-500)` on a scanned page:
+
+- If your theme defines that name, it is a **match**, whatever value you gave it. `bg-gray-950` is on system when your theme defines `--color-gray-950`, even though Tailwind has its own `gray-950`.
+- If it does not, it is reported with `origin: "tailwind-default"`: **near-miss** when one of your colours is close (with a suggested class that keeps variants and opacity, e.g. `hover:bg-red-500/70` to `hover:bg-danger/70`), otherwise **unrecognized**. It is never a match, even if one of your tokens has the same value: the class still names a Tailwind default. Naming the colour in your `@theme` block, or switching to your own token, resolves it.
+
+With the default `ignore`, nothing about your report changes, and Maddox prints a note on stderr (and in the pull request comment) when it left some out, so you know the option exists.
+
+Limits: this reads the palette from Tailwind v4's default theme and your `@theme` CSS. A Tailwind v3 `tailwind.config.js` palette is not read, so use `ignore` there. Colour utilities only: Tailwind's default spacing and type scales are not checked. A theme with no colour token that has a literal value gives Maddox nothing to compare with, so nothing is reported. Classes built at runtime (`bg-${color}-500`) cannot be seen. Mark a deliberate use with `maddox-ignore`, as for any value.
 
 ### Maddox Cloud (optional)
 
@@ -379,6 +394,7 @@ Inputs:
 - `figma-file` / `figma-token` / `figma-token-type` — pull tokens from a Figma file's Variables; requires an Enterprise Figma plan. `figma-token` should be a secret (`${{ secrets.FIGMA_TOKEN }}`), never a literal value.
 - `url` — a deployed page URL to scan instead of local source
 - `github-token` *(required)* — for posting the PR comment, usually `${{ secrets.GITHUB_TOKEN }}`
+- `tailwind-defaults` — `ignore` (default) or `flag`; see [Tailwind default colours](#tailwind-default-colours)
 - `fail-below` — fail the build below this health score; omit for comment-only (unless your workspace has [central rules](#central-rules-scale)). If the scan can't run (for example, a wrong `theme-css` path), the check fails only when `fail-below` or `api-key` is set.
 - `api-key` / `api-url` — optional, upload results to a [Maddox Engine](https://www.maddoxengine.com) dashboard account for scan history and drift trends across projects (a separate hosted product, not required to use the Action itself). When an upload succeeds, the PR comment links to the run on the dashboard. The PR comment is updated in place on every push, never duplicated.
 

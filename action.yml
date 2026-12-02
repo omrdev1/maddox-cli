@@ -42,6 +42,9 @@ inputs:
     description: "Maddox Engine API base URL"
     required: false
     default: "https://www.maddoxengine.com"
+  tailwind-defaults:
+    description: "ignore (default) or flag. With flag, Tailwind's own default colours that your theme does not define (bg-red-500, text-white, a compiled var(--color-red-500)) are reported like any other off-system colour. See the README."
+    required: false
   fail-below:
     description: "Fail the build if the drift health score (0-100) falls below this threshold. Overrides the workspace's central rule when set. Omit for comment-only, unless your workspace has central rules (Scale)."
     required: false
@@ -78,6 +81,7 @@ runs:
         IN_URL: ${{ inputs.url }}
         IN_FIGMA_FILE: ${{ inputs.figma-file }}
         IN_FAIL_BELOW: ${{ inputs.fail-below }}
+        IN_TAILWIND_DEFAULTS: ${{ inputs.tailwind-defaults }}
       run: |
         # target-dir is a required positional arg in the CLI's own arg
         # parsing even in --url mode (only its *value* is ignored there) —
@@ -90,6 +94,14 @@ runs:
         if [ -n "$IN_TOKENS_STUDIO" ]; then args+=(--tokens-studio "$IN_TOKENS_STUDIO"); fi
         if [ -n "$IN_URL" ]; then args+=(--url "$IN_URL"); fi
         if [ -n "$IN_FIGMA_FILE" ]; then args+=(--figma-file "$IN_FIGMA_FILE"); fi
+
+        if [ -n "$IN_TAILWIND_DEFAULTS" ]; then
+          if [ "$IN_TAILWIND_DEFAULTS" != "ignore" ] && [ "$IN_TAILWIND_DEFAULTS" != "flag" ]; then
+            echo "::error::Maddox: tailwind-defaults must be ignore or flag."
+            exit 1
+          fi
+          args+=(--tailwind-defaults "$IN_TAILWIND_DEFAULTS")
+        fi
 
         args+=(--format markdown)
 
