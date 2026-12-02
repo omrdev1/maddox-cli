@@ -249,6 +249,8 @@ Third-party stylesheets (a different origin than the page itself, e.g. a font CD
 
 Every `near-miss` finding with a resolved nearest token gets a `suggestion` — the concrete replacement text (`var(--token-name)` for a CSS value, or `motionTokens.path.to.value` for a motion token). By default it's advisory text for you to apply yourself; pass `--apply-fixes` to write it back into the file. An `unrecognized` value with no close match, and a `missing`-state finding, never get a suggestion — there's no safe mechanical fix for either.
 
+An `unrecognized` value only reports a `nearestToken` while a token is plausibly what you meant (within about 40 RGB for a colour, 4px for a length, 0.25s for a duration). Beyond that no token is named, and the text output says `no token within matching distance`, so a near-black is never pointed at a red token.
+
 ### Suggested new tokens
 
 ```bash

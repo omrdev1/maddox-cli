@@ -139,7 +139,7 @@ test("PostToolUse --insist returns block decision and reason", () =>
       });
       const out = claudeCodeHook(payload, { insist: true, stateDir }) as { decision: string; reason: string };
       assert.equal(out.decision, "block");
-      assert.match(out.reason, /line 2: #123456 \(color, unrecognized, nearest token --color-ink\)/);
+      assert.match(out.reason, /line 2: #123456 \(color, unrecognized, no close token\)/);
     }
   ));
 
