@@ -23,6 +23,14 @@ export function suggestFix(finding: Finding): string | undefined {
   if (finding.rawValue.startsWith("var(")) return undefined;
   // A background pointed at a text token (or similar) is advice, not a fix.
   if (roleConflicts(finding.role, finding.nearestToken)) return undefined;
+  // A Tailwind palette class swaps its colour name for the token's, keeping variants and opacity:
+  // `hover:bg-red-500/70` becomes `hover:bg-danger/70`. Only for utilities, never a compiled var().
+  if (finding.origin === "tailwind-default") {
+    const from = finding.defaultToken?.replace(/^--color-/, "");
+    const to = finding.nearestToken.replace(/^--color-/, "");
+    if (!from || finding.rawValue.startsWith("var(") || !finding.nearestToken.startsWith("--color-")) return undefined;
+    return finding.rawValue.replace(`-${from}`, `-${to}`);
+  }
 
   switch (finding.kind) {
     case "color":

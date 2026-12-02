@@ -67,7 +67,10 @@ export function checkWith(ctx: CheckContext, content?: string): CheckResult {
     if (!ctx.tokens) {
       const motion = config.motion ? (JSON.parse(readFileSync(config.motion, "utf8")) as Record<string, unknown>) : {};
       ctx.tokens = {
-        groundTruth: loadGroundTruth(config.theme, motion, config.tokensStudio),
+        groundTruth: {
+          ...loadGroundTruth(config.theme, motion, config.tokensStudio),
+          ...(config.tailwindDefaults ? { tailwindDefaults: config.tailwindDefaults } : {}),
+        },
         stateContract: config.states ? loadStateContract(config.states) : undefined,
       };
     }

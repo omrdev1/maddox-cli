@@ -1,5 +1,6 @@
 import { parseAlpha, parseColor, type Rgb } from "./color.js";
 import { roleConflicts } from "./tokenRoles.js";
+import { TAILWIND_DEFAULT_COLORS } from "./tailwindColors.js";
 import type { RawUsage } from "./extract.js";
 import type { Finding, GroundTruth } from "./types.js";
 
@@ -239,19 +240,60 @@ function hasTokensFor(kind: LiteralUsage["kind"], groundTruth: GroundTruth): boo
   return fontSizeCandidates(groundTruth.tokens).length > 0;
 }
 
+// Tailwind's default palette entry `name` is "off system" when the theme does not define it. A reference to
+// one is only reported in "flag" mode; otherwise it is dropped, as every non-token reference always was.
+const isTailwindDefaultColour = (name: string, groundTruth: GroundTruth): boolean =>
+  name in TAILWIND_DEFAULT_COLORS && groundTruth.tokens[name] === undefined;
+
+/**
+ * How many Tailwind default colour uses a scan leaves out of its findings, so a report can say so. Counts
+ * the same uses that "flag" mode would report; zero when the theme has no colour tokens to compare against.
+ */
+export function countIgnoredTailwindDefaults(usages: RawUsage[], groundTruth: GroundTruth): number {
+  if (!hasTokensFor("color", groundTruth)) return 0;
+  return usages.filter((usage) => usage.tokenRef && isTailwindDefaultColour(usage.tokenRef, groundTruth)).length;
+}
+
+// A Tailwind default colour the theme lacks, judged by how far its value is from the theme's colours. Never a
+// match: the code names a Tailwind default, not a token, even if a token happens to have the same value.
+function diffTailwindDefault(usage: RawUsage, groundTruth: GroundTruth): Finding {
+  const name = usage.tokenRef as string;
+  const { tokenRef: _ref, paletteClass: _class, ...rest } = usage;
+  void _ref;
+  void _class;
+  const probe = diffColor({ ...rest, kind: "color", rawValue: TAILWIND_DEFAULT_COLORS[name] }, groundTruth.tokens);
+  return {
+    ...rest,
+    kind: "color",
+    rawValue: usage.rawValue,
+    severity: probe.severity === "match" ? "near-miss" : probe.severity,
+    ...(probe.nearestToken ? { nearestToken: probe.nearestToken } : {}),
+    origin: "tailwind-default",
+    defaultToken: name,
+  };
+}
+
 // A `var(--name)` usage of a real token is a match, of the kind the token's
 // value says. References to anything that isn't a design token are dropped.
 function diffTokenRef(usage: RawUsage, groundTruth: GroundTruth): Finding | null {
   const name = usage.tokenRef as string;
   const value = groundTruth.tokens[name];
-  if (value === undefined) return null;
+  const flagging = groundTruth.tailwindDefaults === "flag";
+  if (value === undefined) {
+    return flagging && isTailwindDefaultColour(name, groundTruth) && hasTokensFor("color", groundTruth)
+      ? diffTailwindDefault(usage, groundTruth)
+      : null;
+  }
+  // A palette class is only checked when asked to: scoring it by default would change every existing score.
+  if (usage.paletteClass && !flagging) return null;
   let kind: Finding["kind"] | null = null;
   if (parseColor(value) !== null) kind = "color";
   else if (fontSizeCandidates(groundTruth.tokens).some(([n]) => n === name)) kind = "font-size";
   else if (spacingCandidates(groundTruth.tokens).some(([n]) => n === name)) kind = "spacing";
   if (kind === null) return null;
-  const { tokenRef: _ref, ...rest } = usage;
+  const { tokenRef: _ref, paletteClass: _class, ...rest } = usage;
   void _ref;
+  void _class;
   return { ...rest, kind, severity: "match", nearestToken: name };
 }
 

@@ -166,7 +166,10 @@ export function createMaddoxMcpServer(options: McpServerOptions = {}): Server {
 
     const config = loadConfig(configPath);
     const motion = config.motion ? (JSON.parse(readFileSync(config.motion, "utf8")) as Record<string, unknown>) : {};
-    const groundTruth = loadGroundTruth(config.theme, motion, config.tokensStudio);
+    const groundTruth = {
+      ...loadGroundTruth(config.theme, motion, config.tokensStudio),
+      ...(config.tailwindDefaults ? { tailwindDefaults: config.tailwindDefaults } : {}),
+    };
     const stateContract = config.states ? loadStateContract(config.states) : undefined;
     const signature = [
       configSig,

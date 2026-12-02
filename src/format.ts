@@ -1,9 +1,15 @@
 import { healthScore, type Finding } from "./core.js";
 
 /** The " (nearest: ...)" note for a finding line; unrecognized values with no close token say so. */
-export function nearestNote(f: { severity: string; nearestToken?: string }): string {
+export function nearestNote(f: { severity: string; nearestToken?: string; origin?: string }): string {
   if (f.nearestToken) return ` (nearest: ${f.nearestToken})`;
+  if (f.origin === "tailwind-default") return " (Tailwind default colour, not in your theme)";
   return f.severity === "unrecognized" ? " (no token within matching distance)" : "";
+}
+
+/** The one-line advisory for Tailwind default colours that were left out because tailwindDefaults is "ignore". */
+export function tailwindDefaultsNote(ignored: number): string {
+  return `${ignored} Tailwind default colour ${ignored === 1 ? "use" : "uses"} not in your theme ${ignored === 1 ? "was" : "were"} not counted. Set "tailwindDefaults": "flag" in maddox.config.json (or pass --tailwind-defaults flag) to include ${ignored === 1 ? "it" : "them"}.`;
 }
 
 export interface ScanSummary {
@@ -73,6 +79,8 @@ export interface MarkdownOptions {
   // links to a dashboard run that does not exist.
   dashboardUrl?: string;
   comparison?: ScanComparison | null;
+  // Tailwind default colour uses left out of the findings (tailwindDefaults "ignore").
+  tailwindDefaultsIgnored?: number;
 }
 
 const MAX_ADDED_ROWS = 15;
@@ -148,6 +156,7 @@ export function toMarkdown(summary: ScanSummary, options: MarkdownOptions = {}):
   ];
 
   if (options.comparison) lines.push(...comparisonMarkdown(options.comparison));
+  if (options.tailwindDefaultsIgnored) lines.push(`_${tailwindDefaultsNote(options.tailwindDefaultsIgnored)}_`, "");
 
   if (nearMisses.length === 0 && others.length === 0) {
     lines.push("No drift found. Every checked value matches the design system.", "");

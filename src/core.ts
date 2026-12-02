@@ -20,10 +20,15 @@ export * from "./tokenRoles.js";
 import { scanSource, scanFiles, isScannable } from "./scan.js";
 import { extractFromContent } from "./extract.js";
 import { crawlUrl } from "./crawl.js";
-import { diffUsages } from "./diff.js";
+import { diffUsages, countIgnoredTailwindDefaults } from "./diff.js";
 import { checkStates } from "./stateCheck.js";
 import { attachSuggestions } from "./suggestFix.js";
 import type { Finding, GroundTruth, ScanResult, StateContract } from "./types.js";
+
+// The ignored count is only reported when the mode is "ignore" and something was actually left out.
+function withIgnoredCount(result: ScanResult, ignored: number, groundTruth: GroundTruth): ScanResult {
+  return groundTruth.tailwindDefaults === "flag" || ignored === 0 ? result : { ...result, tailwindDefaultsIgnored: ignored };
+}
 
 export async function audit(
   rootDir: string,
@@ -33,7 +38,11 @@ export async function audit(
 ): Promise<ScanResult> {
   const usages = await scanSource(rootDir, ignorePatterns);
   const findings = diffUsages(usages, groundTruth);
-  const scannedFiles = new Set(usages.map((u) => u.file));
+  // A palette class only counts as a checked usage when its mode is "flag"; otherwise it must not change
+  // which files count as scanned, so the default report stays exactly what it was.
+  const scannedFiles = new Set(
+    usages.filter((u) => !u.paletteClass || groundTruth.tailwindDefaults === "flag").map((u) => u.file)
+  );
 
   if (stateContract) {
     const files = await scanFiles(rootDir, ignorePatterns);
@@ -43,7 +52,7 @@ export async function audit(
 
   attachSuggestions(findings);
 
-  return { findings, filesScanned: scannedFiles.size };
+  return withIgnoredCount({ findings, filesScanned: scannedFiles.size }, countIgnoredTailwindDefaults(usages, groundTruth), groundTruth);
 }
 
 /**
@@ -58,7 +67,7 @@ export async function auditUrl(pageUrl: string, groundTruth: GroundTruth): Promi
   const { usages, sourcesScanned } = await crawlUrl(pageUrl);
   const findings = diffUsages(usages, groundTruth);
   attachSuggestions(findings);
-  return { findings, filesScanned: sourcesScanned.length };
+  return withIgnoredCount({ findings, filesScanned: sourcesScanned.length }, countIgnoredTailwindDefaults(usages, groundTruth), groundTruth);
 }
 
 /**

@@ -1,4 +1,5 @@
 import { parseAlpha } from "./color.js";
+import { TAILWIND_DEFAULT_COLORS } from "./tailwindColors.js";
 import type { FixStyle, ColorRole } from "./types.js";
 
 // Browser-safe extraction — no Node built-ins (fs/path), so this module
@@ -18,6 +19,9 @@ export interface RawUsage {
   // name is a real token, ignored otherwise. Its `kind` is "token" until
   // diffUsages sets the real one from the token's value.
   tokenRef?: string;
+  // True when the usage is a Tailwind palette utility (`bg-red-500`) rather than a var() reference or a
+  // literal: `tokenRef` is then the theme variable the class reads (`--color-red-500`) and `rawValue` the class.
+  paletteClass?: true;
   // 1-based column and exact source text of the value (rawValue may be
   // normalized: lowercased hex, px for a bare JS number, seconds for ms).
   column?: number;
@@ -87,8 +91,45 @@ const MOTION_DELAY_RE = /delay:\s*([\d.]+)(ms|s)?/gi;
 const MOTION_STAGGER_RE = /stagger:\s*([\d.]+)(ms|s)?/gi;
 const MOTION_SPRING_RE = /\b(mass|stiffness|damping):\s*([\d.]+)/gi;
 
+// Line starts for the text being extracted, built once: every usage needs its line and column, and
+// re-scanning from the top for each one is quadratic on a large file, which minified bundles are.
+let lineIndex: { content: string; starts: number[] } | undefined;
+
+function lineStarts(content: string): number[] {
+  if (lineIndex?.content === content) return lineIndex.starts;
+  const starts = [0];
+  for (let i = content.indexOf("\n"); i !== -1; i = content.indexOf("\n", i + 1)) starts.push(i + 1);
+  lineIndex = { content, starts };
+  return starts;
+}
+
+/** 0-based number of the line holding `index`. */
+function lineIndexAt(content: string, index: number): number {
+  const starts = lineStarts(content);
+  let lo = 0;
+  let hi = starts.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (starts[mid] <= index) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo;
+}
+
 function lineNumberAt(content: string, index: number): number {
-  return content.slice(0, index).split("\n").length;
+  return lineIndexAt(content, index) + 1;
+}
+
+function lineStartAt(content: string, index: number): number {
+  return lineStarts(content)[lineIndexAt(content, index)];
+}
+
+// How far back on a line the role and gradient lookups read. A normal line is far shorter; a minified
+// bundle is one huge line, and the property or gradient that matters is always just before the colour.
+const LOOKBACK_CHARS = 4000;
+
+function linePrefix(content: string, index: number): string {
+  return content.slice(Math.max(lineStartAt(content, index), index - LOOKBACK_CHARS), index);
 }
 
 // A usage at an exact position. A literal that fills a whole `[...]` is a
@@ -107,7 +148,7 @@ function usageAt(
   return {
     file,
     line: lineNumberAt(content, index),
-    column: index - (content.lastIndexOf("\n", index - 1) + 1) + 1,
+    column: index - lineStartAt(content, index) + 1,
     literal,
     kind,
     rawValue,
@@ -126,7 +167,7 @@ const ROLE_KEYWORD_RE = /(background(?:-color|Color)?|\bbg-|\bfill\b|border(?:-(
 
 /** True when the position sits inside an unclosed `*-gradient(` on its line. */
 export function insideGradient(content: string, index: number): boolean {
-  const prefix = content.slice(content.lastIndexOf("\n", index - 1) + 1, index);
+  const prefix = linePrefix(content, index);
   const start = prefix.search(/(?:linear|radial|conic)-gradient\((?![^]*(?:linear|radial|conic)-gradient\()/);
   if (start === -1) return false;
   let depth = 0;
@@ -138,7 +179,7 @@ export function insideGradient(content: string, index: number): boolean {
 }
 
 export function colorRoleAt(content: string, index: number): ColorRole | undefined {
-  const prefix = content.slice(content.lastIndexOf("\n", index - 1) + 1, index);
+  const prefix = linePrefix(content, index);
   let last: string | undefined;
   for (const m of prefix.matchAll(ROLE_KEYWORD_RE)) last = m[1].toLowerCase();
   if (!last) return undefined;
@@ -299,7 +340,7 @@ function collectTokenRefs(file: string, content: string, usages: RawUsage[]): vo
   TOKEN_REF_RE.lastIndex = 0;
   let m: RegExpExecArray | null;
   while ((m = TOKEN_REF_RE.exec(content)) !== null) {
-    const lineStart = content.lastIndexOf("\n", m.index - 1) + 1;
+    const lineStart = lineStartAt(content, m.index);
     if (CUSTOM_PROPERTY_DEFINITION_RE.test(content.slice(lineStart, m.index))) continue;
     usages.push({
       file,
@@ -312,6 +353,67 @@ function collectTokenRefs(file: string, content: string, usages: RawUsage[]): vo
   }
 }
 
+// Tailwind colour utilities that take a palette colour: `bg-red-500`, `hover:text-white`, `border-zinc-700/50`.
+// Names come from Tailwind's own default theme; whether a name is "default" is decided at diff time, against
+// the project's theme. `to-`/`from-`/`via-` are gradient stops.
+const PALETTE_NAMES = [
+  ...new Set(
+    Object.keys(TAILWIND_DEFAULT_COLORS).map((token) => token.replace(/^--color-/, "").replace(/-\d+$/, ""))
+  ),
+].join("|");
+// Variants (`hover:`, `dark:md:`) are found by looking back from the utility, not by a nested pattern in the
+// regex: a `(?:[\\w-]+:)*` prefix backtracks quadratically on a long run of `a:a:a:`, and this runs over
+// untrusted files and pages.
+const PALETTE_CLASS_RE = new RegExp(
+  `(?<![\\w-])(bg|text|border|border-[trblxyse]|ring|ring-offset|outline|decoration|accent|caret|fill|stroke|shadow|divide|placeholder|from|via|to)-(${PALETTE_NAMES})(?:-(\\d{2,3}))?(?:\\/(\\d{1,3}))?(?![\\w-])`,
+  "g"
+);
+// Real class lists use at most a handful of stacked variants; the cap keeps the look-back cheap.
+const MAX_VARIANTS = 6;
+const VARIANT_CHAR = /[\w-]/;
+
+/** Index where the variants in front of a utility starting at `start` begin (`start` itself when there are none). */
+function variantsStart(content: string, start: number): number {
+  let from = start;
+  for (let n = 0; n < MAX_VARIANTS && content[from - 1] === ":"; n++) {
+    let i = from - 1;
+    while (i > 0 && VARIANT_CHAR.test(content[i - 1]) && from - i < 64) i--;
+    if (i === from - 1) break; // a bare ":" with no variant name
+    from = i;
+  }
+  return from;
+}
+const PALETTE_ROLE: Record<string, ColorRole | undefined> = {
+  bg: "bg", from: "bg", via: "bg", to: "bg",
+  text: "text", decoration: "text", placeholder: "text",
+  border: "border", ring: "border", outline: "border", divide: "border",
+};
+
+function collectPaletteClasses(file: string, content: string, usages: RawUsage[]): void {
+  PALETTE_CLASS_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = PALETTE_CLASS_RE.exec(content)) !== null) {
+    const [utility, prefix, name, shade] = m;
+    const tokenRef = `--color-${name}${shade ? `-${shade}` : ""}`;
+    // Only real Tailwind palette entries: `bg-red` and `bg-white-500` are not.
+    if (!(tokenRef in TAILWIND_DEFAULT_COLORS)) continue;
+    const start = variantsStart(content, m.index);
+    const literal = content.slice(start, m.index) + utility;
+    const lineStart = lineStartAt(content, start);
+    usages.push({
+      file,
+      line: lineNumberAt(content, start),
+      column: start - lineStart + 1,
+      kind: "token",
+      rawValue: literal,
+      literal,
+      tokenRef,
+      paletteClass: true,
+      role: PALETTE_ROLE[prefix.replace(/^border-.*/, "border").replace(/^ring-offset$/, "ring")],
+    });
+  }
+}
+
 export function extractFromContent(file: string, rawContent: string): RawUsage[] {
   const content = maskNonUsage(rawContent);
   const usages: RawUsage[] = [];
@@ -320,6 +422,7 @@ export function extractFromContent(file: string, rawContent: string): RawUsage[]
   collectFontSizes(file, content, usages);
   collectSpacing(file, content, usages);
   collectTokenRefs(file, content, usages);
+  collectPaletteClasses(file, content, usages);
 
   let m: RegExpExecArray | null;
   for (const re of [MOTION_DURATION_RE, MOTION_DELAY_RE, MOTION_STAGGER_RE]) {
@@ -347,6 +450,7 @@ export function extractFromContent(file: string, rawContent: string): RawUsage[]
     });
   }
 
+  lineIndex = undefined;
   const ignoredLines = findIgnoredLines(rawContent);
   return usages.filter((usage) => !ignoredLines.has(usage.line));
 }
