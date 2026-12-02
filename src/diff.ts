@@ -16,6 +16,22 @@ const NEAR_MISS_LENGTH_PX_THRESHOLD = 2; // font sizes and spacing
 // so this is a relative tolerance (5% of the token's own value) instead.
 const NEAR_MISS_SPRING_RELATIVE_THRESHOLD = 0.05;
 
+// An "unrecognized" value keeps a nearest-token hint only while the token is
+// plausibly what the author meant. Past these limits the "nearest" token is
+// just the least-far one (near-black pointed at a red token), which reads as a
+// broken scanner, so no nearestToken is reported at all.
+const NEAREST_HINT_RGB_THRESHOLD = 40;
+const NEAREST_HINT_NUMERIC_THRESHOLD = 0.25;
+const NEAREST_HINT_LENGTH_PX_THRESHOLD = 4;
+const NEAREST_HINT_SPRING_RELATIVE_THRESHOLD = 0.25;
+
+// The finding for a value that matches no token: the hint is attached only
+// when `distance` is within `hintLimit`.
+function unrecognized(usage: LiteralUsage, nearestToken: string | undefined, distance: number, hintLimit: number): Finding {
+  if (nearestToken === undefined || distance > hintLimit) return { ...usage, severity: "unrecognized" };
+  return { ...usage, severity: "unrecognized", nearestToken };
+}
+
 function colorDistance(a: Rgb, b: Rgb): number {
   return Math.sqrt((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2);
 }
@@ -52,7 +68,7 @@ function diffColor(usage: LiteralUsage, tokens: GroundTruth["tokens"]): Finding 
   // A tint of a token colour (the token at lower opacity) is on-system.
   if (best.distance === 0) return { ...usage, severity: "match", nearestToken: best.name };
   if (best.distance <= NEAR_MISS_RGB_THRESHOLD) return { ...usage, severity: "near-miss", nearestToken: best.name };
-  return { ...usage, severity: "unrecognized", nearestToken: best.name };
+  return unrecognized(usage, best.name, best.distance, NEAREST_HINT_RGB_THRESHOLD);
 }
 
 // Only these leaf names represent a duration in seconds — comparing a
@@ -106,7 +122,7 @@ function diffMotion(usage: LiteralUsage, motion: GroundTruth["motion"]): Finding
     if (nearestDistance <= relativeThreshold) {
       return { ...usage, severity: "near-miss", nearestToken };
     }
-    return { ...usage, severity: "unrecognized", nearestToken };
+    return unrecognized(usage, nearestToken, nearestDistance, (typeof nearestTokenValue === "number" ? Math.abs(nearestTokenValue) : 0) * NEAREST_HINT_SPRING_RELATIVE_THRESHOLD);
   }
 
   const candidates = motion.filter((t) => (isNumeric ? isDurationLeaf(t.path) : isEaseLeaf(t.path)));
@@ -135,7 +151,7 @@ function diffMotion(usage: LiteralUsage, motion: GroundTruth["motion"]): Finding
   if (isNumeric && nearestDistance <= NEAR_MISS_NUMERIC_THRESHOLD) {
     return { ...usage, severity: "near-miss", nearestToken };
   }
-  return { ...usage, severity: "unrecognized", nearestToken };
+  return unrecognized(usage, nearestToken, nearestDistance, NEAREST_HINT_NUMERIC_THRESHOLD);
 }
 
 // Root font-size assumption for converting rem/em to px — the standard
@@ -211,7 +227,7 @@ function diffLength(usage: LiteralUsage, candidates: TokenEntry[]): Finding {
   if (nearestDistance <= NEAR_MISS_LENGTH_PX_THRESHOLD) {
     return { ...usage, severity: "near-miss", nearestToken };
   }
-  return { ...usage, severity: "unrecognized", nearestToken };
+  return unrecognized(usage, nearestToken, nearestDistance, NEAREST_HINT_LENGTH_PX_THRESHOLD);
 }
 
 // A usage can only drift from a token that exists: with no color tokens, every

@@ -1,5 +1,11 @@
 import { healthScore, type Finding } from "./core.js";
 
+/** The " (nearest: ...)" note for a finding line; unrecognized values with no close token say so. */
+export function nearestNote(f: { severity: string; nearestToken?: string }): string {
+  if (f.nearestToken) return ` (nearest: ${f.nearestToken})`;
+  return f.severity === "unrecognized" ? " (no token within matching distance)" : "";
+}
+
 export interface ScanSummary {
   filesScanned: number;
   counts: { match: number; "near-miss": number; unrecognized: number; missing: number };
@@ -28,9 +34,9 @@ export function toText(summary: ScanSummary): string {
   for (const f of summary.findings) {
     if (f.severity === "match") continue;
     lines.push(
-      `${f.file}:${f.line}  [${f.kind}] ${f.rawValue}  → ${f.severity}${
-        f.nearestToken ? ` (nearest: ${f.nearestToken})` : ""
-      }${f.suggestion ? `  fix: ${f.suggestion}` : ""}`
+      `${f.file}:${f.line}  [${f.kind}] ${f.rawValue}  → ${f.severity}${nearestNote(f)}${
+        f.suggestion ? `  fix: ${f.suggestion}` : ""
+      }`
     );
   }
   return lines.join("\n");

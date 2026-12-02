@@ -91,3 +91,66 @@ test("radius and spacing tokens alone do not trigger font-size findings", () => 
   });
   assert.deepEqual(findings, []);
 });
+
+// A "nearest token" hint is only shown when it is plausibly what the author meant.
+// Without a distance gate, near-black pointed at a red token and white at a blue one.
+const brandAndDanger = { "--color-brand": "#2563eb", "--color-danger": "#dc2626" };
+
+test("near-black is unrecognized with no nearest token when every token is far away", () => {
+  const finding = diffOne(brandAndDanger, "#0a0a0b");
+  assert.equal(finding.severity, "unrecognized");
+  assert.ok(!("nearestToken" in finding));
+});
+
+test("white is unrecognized with no nearest token when every token is far away", () => {
+  const finding = diffOne(brandAndDanger, "#fff");
+  assert.equal(finding.severity, "unrecognized");
+  assert.ok(!("nearestToken" in finding));
+});
+
+test("an alpha-suffixed far colour gets no nearest token either", () => {
+  const finding = diffOne(brandAndDanger, "#0a0a0b66");
+  assert.equal(finding.severity, "unrecognized");
+  assert.ok(!("nearestToken" in finding));
+});
+
+test("a colour just outside near-miss range keeps its nearest-token hint", () => {
+  const finding = diffOne(brandAndDanger, "#3a7af0"); // about 31 RGB away from --color-brand
+  assert.equal(finding.severity, "unrecognized");
+  assert.equal(finding.nearestToken, "--color-brand");
+});
+
+test("a font size far from every font-size token gets no nearest token", () => {
+  const [finding] = diffUsages([fontSizeUsage("64px")], { tokens: { "--text-2xl": "1.75rem" }, motion: [] });
+  assert.equal(finding.severity, "unrecognized");
+  assert.ok(!("nearestToken" in finding));
+});
+
+test("a font size just outside near-miss range keeps its nearest-token hint", () => {
+  const [finding] = diffUsages([fontSizeUsage("9px")], { tokens: { "--text-xs": "12px" }, motion: [] });
+  assert.equal(finding.severity, "unrecognized");
+  assert.equal(finding.nearestToken, "--text-xs");
+});
+
+test("a spacing value far from every spacing token gets no nearest token", () => {
+  const usage: RawUsage = { file: "Card.css", line: 3, kind: "spacing", rawValue: "40px" };
+  const [finding] = diffUsages([usage], { tokens: { "--spacing-2": "1rem" }, motion: [] });
+  assert.equal(finding.severity, "unrecognized");
+  assert.ok(!("nearestToken" in finding));
+});
+
+test("a motion duration far from every duration token gets no nearest token", () => {
+  const usage: RawUsage = { file: "a.ts", line: 1, kind: "motion", rawValue: "2" };
+  const motion = [{ path: "fast.duration", value: 0.3 }];
+  const [finding] = diffUsages([usage], { tokens: {}, motion });
+  assert.equal(finding.severity, "unrecognized");
+  assert.ok(!("nearestToken" in finding));
+});
+
+test("a spring param far from every same-named token gets no nearest token", () => {
+  const usage: RawUsage = { file: "a.ts", line: 1, kind: "motion", rawValue: "900", leafHint: "stiffness" };
+  const motion = [{ path: "spring.stiffness", value: 200 }];
+  const [finding] = diffUsages([usage], { tokens: {}, motion });
+  assert.equal(finding.severity, "unrecognized");
+  assert.ok(!("nearestToken" in finding));
+});

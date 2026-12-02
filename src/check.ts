@@ -1,6 +1,7 @@
 import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { checkContent } from "./core.js";
+import { nearestNote } from "./format.js";
 import { loadGroundTruth, loadStateContract } from "./groundTruth.js";
 import { ConfigError, CONFIG_FILE, findConfig, loadConfig, resolveInside, type MaddoxConfig } from "./config.js";
 import type { Finding, GroundTruth, StateContract } from "./types.js";
@@ -102,9 +103,8 @@ export function checkText(result: CheckResult): string {
   if (result.findings.length === 0) return `${result.file}: no drift.`;
   return result.findings
     .map((f) => {
-      const nearest = f.nearestToken ? ` (nearest: ${f.nearestToken})` : "";
       const fix = f.suggestion ? `  fix: ${f.suggestion}` : "";
-      return `${result.file}:${f.line}  [${f.kind}] ${f.rawValue} → ${f.severity}${nearest}${fix}`;
+      return `${result.file}:${f.line}  [${f.kind}] ${f.rawValue} → ${f.severity}${nearestNote(f)}${fix}`;
     })
     .join("\n");
 }

@@ -9,6 +9,7 @@ import { parseColor } from "./color.js";
 import { ConfigError, CONFIG_FILE, findConfig, loadConfig, resolveInside, type MaddoxConfig } from "./config.js";
 import { checkContent } from "./core.js";
 import { diffUsages } from "./diff.js";
+import { nearestNote } from "./format.js";
 import { loadGroundTruth, loadStateContract } from "./groundTruth.js";
 import { healthScore } from "./healthScore.js";
 import { attachSuggestions } from "./suggestFix.js";
@@ -431,9 +432,8 @@ export function createMaddoxMcpServer(options: McpServerOptions = {}): Server {
         const shown = result.findings.slice(0, limit).map(formatFindingSummary);
         const truncated = Math.max(0, totalDrift - shown.length);
         const textLines = shown.map((f) => {
-          const nearest = f.nearestToken ? ` (nearest: ${f.nearestToken})` : "";
           const fix = f.suggestion ? `  fix: ${f.suggestion}` : "";
-          return `${f.file}:${f.line}  [${f.kind}] ${f.value} -> ${f.severity}${nearest}${fix}`;
+          return `${f.file}:${f.line}  [${f.kind}] ${f.value} -> ${f.severity}${nearestNote(f)}${fix}`;
         });
         if (truncated > 0) textLines.push(`... and ${truncated} more drift findings.`);
         const text = totalDrift === 0 ? `${result.file}: no drift.` : textLines.join("\n");
@@ -528,9 +528,8 @@ export function createMaddoxMcpServer(options: McpServerOptions = {}): Server {
           `Counts: ${counts.match} match, ${counts.nearMiss} near-miss, ${counts.unrecognized} unrecognized, ${counts.missing} missing`,
         ];
         for (const f of shown) {
-          const nearest = f.nearestToken ? ` (nearest: ${f.nearestToken})` : "";
           const fix = f.suggestion ? `  fix: ${f.suggestion}` : "";
-          summaryLines.push(`${f.file}:${f.line}  [${f.kind}] ${f.value} -> ${f.severity}${nearest}${fix}`);
+          summaryLines.push(`${f.file}:${f.line}  [${f.kind}] ${f.value} -> ${f.severity}${nearestNote(f)}${fix}`);
         }
         if (truncatedFindings > 0) summaryLines.push(`... and ${truncatedFindings} more drift findings.`);
 
