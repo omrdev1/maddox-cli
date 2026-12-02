@@ -114,7 +114,7 @@ function collectCandidateFiles(dir: string, out: string[], deadlineMs: number): 
 }
 
 export function createMaddoxMcpServer(options: McpServerOptions = {}): Server {
-  const version = options.version ?? "0.13.1";
+  const version = options.version ?? "0.14.0";
   const fallbackRoot = resolve(options.rootDir ?? process.cwd());
   let cache: CachedProject | null = null;
 
