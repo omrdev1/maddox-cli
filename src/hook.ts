@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { nearestNote } from "./format.js";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -175,7 +176,11 @@ const MAX_LISTED = 20;
 const MAX_MESSAGE_CHARS = 9000; // Claude Code caps hook text at 10,000 characters
 
 function describe(f: Finding): string {
-  const near = f.nearestToken ? `, nearest token ${f.nearestToken}` : ", no close token";
+  const near = f.nearestToken
+    ? `, nearest token ${f.nearestToken}`
+    : f.origin === "tailwind-default"
+      ? ", a Tailwind default colour not in your theme"
+      : ", no close token";
   const fix = f.suggestion ? `; suggested fix: ${f.suggestion}` : "";
   return `line ${f.line}: ${f.rawValue} (${f.kind}, ${f.severity}${near})${fix}`;
 }
@@ -290,7 +295,7 @@ export interface PreCommitOptions {
 const MAX_STAGED_FILES = 2000;
 
 function formatLine(file: string, f: Finding): string {
-  const near = f.nearestToken ? ` (nearest: ${f.nearestToken})` : "";
+  const near = f.nearestToken || f.origin === "tailwind-default" ? nearestNote(f) : "";
   const fix = f.suggestion ? `  fix: ${f.suggestion}` : "";
   return `  ${file}:${f.line}  [${f.kind}] ${f.rawValue} → ${f.severity}${near}${fix}`;
 }

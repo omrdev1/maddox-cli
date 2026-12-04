@@ -289,3 +289,31 @@ test("prefers MCP client roots over fallback rootDir and handles missing config 
     rmSync(emptyRoot, { recursive: true, force: true });
   }
 });
+
+test("check_code and scan_project say when a finding is a Tailwind default colour", async () => {
+  const root = makeTempProject();
+  writeFileSync(
+    join(root, "maddox.config.json"),
+    JSON.stringify({ project: "sample-app", theme: "theme.css", source: "src", tailwindDefaults: "flag" })
+  );
+  writeFileSync(join(root, "src", "components", "Tw.tsx"), `export const T = () => <i className="bg-fuchsia-500" />;\n`);
+  const pair = await connectPair(root);
+  try {
+    for (const call of [
+      { name: "check_code", arguments: { file: "src/components/Tw.tsx" } },
+      { name: "scan_project", arguments: {} },
+    ]) {
+      const res = (await pair.client.callTool(call)) as unknown as {
+        content: { text: string }[];
+        structuredContent: { findings: { value: string; origin?: string; defaultToken?: string }[] };
+      };
+      const found = res.structuredContent.findings.find((f) => f.value === "bg-fuchsia-500");
+      assert.equal(found?.origin, "tailwind-default", call.name);
+      assert.equal(found?.defaultToken, "--color-fuchsia-500", call.name);
+      assert.match(res.content[0].text, /bg-fuchsia-500 -> unrecognized \(Tailwind default colour, not in your theme\)/, call.name);
+    }
+  } finally {
+    await pair.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});

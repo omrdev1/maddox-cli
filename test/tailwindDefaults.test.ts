@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { extractFromContent } from "../src/extract.js";
 import { diffUsages, countIgnoredTailwindDefaults } from "../src/diff.js";
 import { attachSuggestions } from "../src/suggestFix.js";
+import { suggestTokens } from "../src/suggestTokens.js";
 import { audit } from "../src/audit.js";
 import type { GroundTruth } from "../src/types.js";
 
@@ -186,6 +187,18 @@ test("audit() in flag mode reports the finding and has nothing ignored", () =>
     assert.equal(result.findings[0].origin, "tailwind-default");
     assert.ok(!result.tailwindDefaultsIgnored);
   }));
+
+// ---- suggested new tokens --------------------------------------------------------------------------------
+
+test("--suggest-tokens never proposes a token whose value is a class name", () => {
+  const src = `<i className="${"bg-red-500 text-white ".repeat(8)}" /><b style={{ color: "#123456" }} />${' <b style={{ color: "#123456" }} />'.repeat(4)}`;
+  const findings = diffUsages(extractFromContent("a.tsx", src), truth(BRAND_BLUE, "flag"));
+  attachSuggestions(findings);
+  const result = suggestTokens(findings, BRAND_BLUE, { minUses: 3 });
+  // A new token name would not change what `text-white` resolves to, so Tailwind defaults are left out;
+  // an ordinary colour used as often is still suggested.
+  assert.deepEqual(result.tokens.map((t) => t.value), ["#123456"]);
+});
 
 // ---- hostile input ---------------------------------------------------------------------------------------
 // Maddox reads untrusted files and live pages, so the class matcher must stay linear on pathological text.
