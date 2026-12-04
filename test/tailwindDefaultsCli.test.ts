@@ -35,6 +35,13 @@ function withConfig(body: unknown, fn: (path: string) => void) {
   }
 }
 
+test("the markdown report labels a Tailwind default in the unrecognized table", () => {
+  const md = toMarkdown(
+    summarize([{ file: "a.tsx", line: 1, kind: "color", rawValue: "text-white", severity: "unrecognized", origin: "tailwind-default" }], 1)
+  );
+  assert.match(md, /`text-white` \| unrecognized \(Tailwind default\) \|/);
+});
+
 test("config accepts tailwindDefaults flag or ignore and rejects anything else", () => {
   withConfig({ theme: "theme.css", tailwindDefaults: "flag" }, (p) => assert.equal(loadConfig(p).tailwindDefaults, "flag"));
   withConfig({ theme: "theme.css", tailwindDefaults: "ignore" }, (p) => assert.equal(loadConfig(p).tailwindDefaults, "ignore"));

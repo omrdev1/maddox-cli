@@ -73,7 +73,9 @@ const normalize = (value: string) => {
 // safely become its nearest token (translucent, the wrong role for that
 // token, or a stop in a deliberate shade-to-shade gradient).
 function isCandidate(f: Finding): boolean {
-  if (f.kind !== "color") return false;
+  // A Tailwind default's value here is its class name, and a newly named token would not change what that
+  // class resolves to, so it is never a candidate: switch the class, or define that colour in the theme.
+  if (f.kind !== "color" || f.origin === "tailwind-default") return false;
   if (f.severity === "unrecognized") return true;
   return f.severity === "near-miss" && (!f.suggestion || f.inGradient === true);
 }

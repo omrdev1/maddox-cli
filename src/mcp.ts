@@ -88,6 +88,7 @@ function formatFindingSummary(f: Finding) {
     severity: f.severity,
     ...(f.nearestToken ? { nearestToken: f.nearestToken } : {}),
     ...(f.suggestion ? { suggestion: f.suggestion } : {}),
+    ...(f.origin ? { origin: f.origin, defaultToken: f.defaultToken } : {}),
   };
 }
 

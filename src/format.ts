@@ -188,7 +188,8 @@ export function toMarkdown(summary: ScanSummary, options: MarkdownOptions = {}):
       "|---|---|---|---|"
     );
     for (const f of others.slice(0, MAX_OTHER_ROWS)) {
-      lines.push(`| \`${f.file}:${f.line}\` | ${f.kind} | \`${f.rawValue}\` | ${f.severity} |`);
+      const label = f.origin === "tailwind-default" ? `${f.severity} (Tailwind default)` : f.severity;
+      lines.push(`| \`${f.file}:${f.line}\` | ${f.kind} | \`${f.rawValue}\` | ${label} |`);
     }
     if (others.length > MAX_OTHER_ROWS) {
       lines.push(`| | ${others.length - MAX_OTHER_ROWS} more not shown | | |`);

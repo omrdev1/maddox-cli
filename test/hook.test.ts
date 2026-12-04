@@ -520,3 +520,28 @@ test("pre-commit hook gates only new staged drift by default, supports --all, an
       assert.equal(skippedRes.output, "");
     }
   ));
+
+const TW_CONFIG = JSON.stringify({ theme: "theme.css", source: "src", tailwindDefaults: "flag" });
+
+test("the Claude Code hook says when new drift is a Tailwind default colour", () =>
+  withTemp(
+    baseFiles({ "maddox.config.json": TW_CONFIG, "src/Card.tsx": `export const C = () => <i className="bg-fuchsia-500" />;\n` }),
+    (dir, stateDir) => {
+      const payload = JSON.stringify({
+        cwd: dir,
+        hook_event_name: "PostToolUse",
+        tool_name: "Write",
+        tool_input: { file_path: join(dir, "src/Card.tsx"), content: "x" },
+      });
+      const out = claudeCodeHook(payload, { stateDir }) as { hookSpecificOutput: { additionalContext: string } };
+      assert.match(out.hookSpecificOutput.additionalContext, /bg-fuchsia-500 \(color, unrecognized, a Tailwind default colour not in your theme\)/);
+    }
+  ));
+
+test("the pre-commit hook says when new drift is a Tailwind default colour", () =>
+  withGitRepo(baseFiles({ "maddox.config.json": TW_CONFIG }), (dir) => {
+    writeFileSync(join(dir, "src", "Card.tsx"), `export const C = () => <i className="bg-fuchsia-500" />;\n`);
+    execFileSync("git", ["add", "."], { cwd: dir });
+    const result = preCommit({ cwd: dir });
+    assert.match(result.output ?? "", /bg-fuchsia-500 → unrecognized \(Tailwind default colour, not in your theme\)/);
+  }));
