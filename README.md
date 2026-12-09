@@ -77,7 +77,7 @@ Runs after `Edit`, `Write` or `MultiEdit` and tells the agent only about newly i
         "hooks": [
           {
             "type": "command",
-            "command": "npx maddox-engine hook claude-code"
+            "command": "./node_modules/.bin/maddox hook claude-code"
           }
         ]
       }
@@ -86,7 +86,7 @@ Runs after `Edit`, `Write` or `MultiEdit` and tells the agent only about newly i
 }
 ```
 
-Pass `--insist` (`maddox hook claude-code --insist`) to return a `"block"` decision so Claude addresses the drift before continuing. For faster runs, install `maddox-engine` locally and point `"command"` at `./node_modules/.bin/maddox hook claude-code`.
+Pass `--insist` (`./node_modules/.bin/maddox hook claude-code --insist`) to return a `"block"` decision so Claude addresses the drift before continuing. Install `maddox-engine` as a dev dependency (`npm install -D maddox-engine`) so the hook runs in about 60 ms with no network requests on a pinned version.
 
 #### Speed
 
@@ -99,7 +99,7 @@ Measured on an Apple M1 Pro with Node 24, 40 runs each after warm-up, using the 
 | `hook claude-code`, a Write over a committed file that has drift | 147 to 166 ms | 151 to 175 ms |
 | `hook pre-commit`, one staged file | 431 ms | 440 ms |
 
-A Write over a committed file asks git for the committed version, and the pre-commit hook does that for every staged file, which is where their extra time goes. Running a hook through `npx -y maddox-engine ...`, as `maddox init` writes it, adds npx's own startup, about 0.4 to 0.6 seconds per run; installing `maddox-engine` in the project and pointing the hook at `./node_modules/.bin/maddox` avoids that. Reproduce the table with `npm run build && node scripts/bench.mjs`.
+A Write over a committed file asks git for the committed version, and the pre-commit hook does that for every staged file, which is where their extra time goes. Running a hook through `npx` adds npx's own startup (about 0.4 to 0.5 seconds when `maddox-engine` is installed locally, or about 1.3 seconds plus an npm registry request when using `npx -y` without a local install). If you wired the hook with an earlier version of `maddox init`, install `maddox-engine` locally and change the hook command to `./node_modules/.bin/maddox hook claude-code`. Reproduce the table with `npm run build && node scripts/bench.mjs`.
 
 #### Git pre-commit
 
@@ -112,12 +112,15 @@ npx maddox-engine hook pre-commit
 
 #### One-command setup (`maddox init`)
 
-Run `maddox init` in your project root to detect your `@theme` or `:root` CSS file, write `maddox.config.json`, wire the Claude Code `PostToolUse` hook (`.claude/settings.local.json` or `.claude/settings.json`), add the Maddox MCP server to `.mcp.json`, and optionally append a short design-token rules snippet to `CLAUDE.md`, `AGENTS.md`, or `.cursor/rules/maddox.mdc`:
+Install `maddox-engine` as a dev dependency, then run `maddox init` in your project root to detect your `@theme` or `:root` CSS file, write `maddox.config.json`, wire the fast local Claude Code `PostToolUse` hook (`.claude/settings.local.json` or `.claude/settings.json`), add the Maddox MCP server to `.mcp.json`, and optionally append a short design-token rules snippet to `CLAUDE.md`, `AGENTS.md`, or `.cursor/rules/maddox.mdc`:
 
 ```bash
-npx -y maddox-engine init --dry-run   # preview exact changes first
-npx -y maddox-engine init             # interactive setup (never overwrites existing entries)
+npm install -D maddox-engine          # local install (~60ms hook, zero network calls)
+npx maddox-engine init --dry-run      # preview exact changes first
+npx maddox-engine init                # interactive setup (never overwrites existing entries)
 ```
+
+If `maddox-engine` is not installed locally, `maddox init` skips wiring the Claude Code hook so it never leaves a slow `npx -y` command running on every edit.
 
 #### MCP server (Claude Code, Cursor, Windsurf, Codex, Antigravity)
 
