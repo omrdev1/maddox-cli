@@ -114,8 +114,16 @@ function collectCandidateFiles(dir: string, out: string[], deadlineMs: number): 
   return false;
 }
 
+function packageVersion(): string {
+  try {
+    return (JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf-8")) as { version: string }).version;
+  } catch {
+    return "unknown";
+  }
+}
+
 export function createMaddoxMcpServer(options: McpServerOptions = {}): Server {
-  const version = options.version ?? "0.14.0";
+  const version = options.version ?? packageVersion();
   const fallbackRoot = resolve(options.rootDir ?? process.cwd());
   let cache: CachedProject | null = null;
 

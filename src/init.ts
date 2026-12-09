@@ -156,7 +156,6 @@ function planConfigFile(root: string, themeRel: string, sourceRel: string): Plan
 function planClaudeHook(root: string, mode: "local" | "shared", localBin: boolean): PlannedAction {
   const rel = mode === "shared" ? ".claude/settings.json" : ".claude/settings.local.json";
   const full = join(root, rel);
-  const command = localBin ? "./node_modules/.bin/maddox hook claude-code" : "npx -y maddox-engine hook claude-code";
 
   let existing: Record<string, unknown> = {};
   if (existsSync(full)) {
@@ -182,6 +181,16 @@ function planClaudeHook(root: string, mode: "local" | "shared", localBin: boolea
     return { file: rel, kind: "skip", summary: "Maddox PostToolUse hook already configured" };
   }
 
+  if (!localBin) {
+    return {
+      file: rel,
+      kind: "skip",
+      summary:
+        "maddox-engine is not installed locally (skipped to avoid slow npx runs on every edit). Run `npm install -D maddox-engine`, then re-run `npx maddox-engine init`.",
+    };
+  }
+
+  const command = "./node_modules/.bin/maddox hook claude-code";
   postToolUse.push({
     matcher: "Edit|Write|MultiEdit",
     hooks: [{ type: "command", command }],

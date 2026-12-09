@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -315,5 +315,19 @@ test("check_code and scan_project say when a finding is a Tailwind default colou
   } finally {
     await pair.close();
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a server created without a version reports the package version", async () => {
+  const packageVersion = (JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf-8")) as { version: string }).version;
+  const server = createMaddoxMcpServer();
+  const client = new Client({ name: "version-test", version: "1.0.0" });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+  try {
+    assert.equal(client.getServerVersion()?.version, packageVersion);
+  } finally {
+    await client.close();
+    await server.close();
   }
 });

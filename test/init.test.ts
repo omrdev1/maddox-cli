@@ -31,7 +31,7 @@ test("planInit auto-detects @theme CSS and source dir and respects --dry-run", (
   }
 });
 
-test("applyInit writes config, local Claude hook, .mcp.json, and CLAUDE.md without duplicating on re-run", () => {
+test("applyInit skips the Claude hook when maddox-engine is not installed locally, and writes config, .mcp.json, and CLAUDE.md", () => {
   const root = makeTempApp();
   try {
     const first = planInit({ cwd: root });
@@ -41,15 +41,41 @@ test("applyInit writes config, local Claude hook, .mcp.json, and CLAUDE.md witho
     assert.equal(cfg.theme, "src/app/globals.css");
     assert.equal(cfg.source, "src");
 
-    const claude = JSON.parse(readFileSync(join(root, ".claude", "settings.local.json"), "utf8"));
-    assert.equal(claude.hooks.PostToolUse.length, 1);
-    assert.match(claude.hooks.PostToolUse[0].hooks[0].command, /hook claude-code/);
+    const hookAction = first.actions.find((a) => a.file === ".claude/settings.local.json");
+    assert.ok(hookAction);
+    assert.equal(hookAction.kind, "skip");
+    assert.match(hookAction.summary, /npm install -D maddox-engine/);
+    assert.equal(existsSync(join(root, ".claude", "settings.local.json")), false);
 
     const mcp = JSON.parse(readFileSync(join(root, ".mcp.json"), "utf8"));
     assert.deepEqual(mcp.mcpServers.maddox.args, ["-y", "maddox-engine", "mcp"]);
 
     const rules = readFileSync(join(root, "CLAUDE.md"), "utf8");
     assert.match(rules, /get_design_tokens/);
+
+    // Re-running init must skip all 4 files cleanly
+    const second = planInit({ cwd: root });
+    assert.ok(second.actions.every((a) => a.kind === "skip"));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("applyInit writes the local Claude hook once maddox-engine is installed locally, without duplicating on re-run", () => {
+  const root = makeTempApp();
+  try {
+    writeFileSync(join(root, "package.json"), JSON.stringify({ devDependencies: { "maddox-engine": "^0.14.1" } }));
+
+    const first = planInit({ cwd: root });
+    applyInit(first);
+
+    const claude = JSON.parse(readFileSync(join(root, ".claude", "settings.local.json"), "utf8"));
+    assert.equal(claude.hooks.PostToolUse.length, 1);
+    assert.equal(claude.hooks.PostToolUse[0].hooks[0].command, "./node_modules/.bin/maddox hook claude-code");
+
+    const mcp = JSON.parse(readFileSync(join(root, ".mcp.json"), "utf8"));
+    assert.equal(mcp.mcpServers.maddox.command, "./node_modules/.bin/maddox");
+    assert.deepEqual(mcp.mcpServers.maddox.args, ["mcp"]);
 
     // Re-running init must skip all 4 files cleanly
     const second = planInit({ cwd: root });
