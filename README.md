@@ -12,6 +12,23 @@ This is the open-source scanning engine behind [Maddox Engine](https://www.maddo
 
 This is a source-code and rendered-output scanner, not a pixel/DOM visual-regression tool. It checks the values a page actually ships against the tokens that are supposed to govern them, so it catches drift that renders identically to a real token (and so produces zero visual diff) but was never written as one.
 
+## On real projects
+
+With `--tailwind-defaults flag`, run on the components of two public projects (maddox-engine 0.14.1, 10 December 2026):
+
+| Project | Tailwind default colours the theme doesn't define | Raw hex |
+|---|---|---|
+| vercel/ai-chatbot (`a8989b5`) | 68, in 15 of 34 files | 4 |
+| shadcn-ui/ui `apps/v4` (`c666d3c`) | 21, in 9 of 20 files | 0 |
+
+These are things to review, not necessarily bugs. [See an example and how it was measured](https://www.maddoxengine.com/real-world), or run it yourself:
+
+```bash
+git clone https://github.com/vercel/ai-chatbot
+cd ai-chatbot && git checkout a8989b5
+npx maddox-engine@0.14.1 components app/globals.css --tailwind-defaults flag
+```
+
 ## Usage
 
 ```bash
