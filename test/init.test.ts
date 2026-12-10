@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { applyInit, formatInitPlan, planInit } from "../src/init.js";
+import { applyInit, askTailwindDefaults, formatInitPlan, planInit } from "../src/init.js";
 
 function makeTempApp() {
   const root = mkdtempSync(join(tmpdir(), "maddox-init-"));
@@ -126,4 +126,50 @@ test("returns theme=null cleanly when no CSS tokens exist", () => {
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+// ---- offering the Tailwind default colour check ----------------------------------------------------------
+
+const configOf = (root: string) => JSON.parse(readFileSync(join(root, "maddox.config.json"), "utf8"));
+const inTempApp = (fn: (root: string) => void, css?: string) => {
+  const root = makeTempApp();
+  if (css !== undefined) writeFileSync(join(root, "src", "app", "globals.css"), css);
+  try {
+    fn(root);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+};
+
+test("init writes tailwindDefaults flag into a new config when asked to", () =>
+  inTempApp((root) => {
+    const plan = planInit({ cwd: root, tailwindDefaults: "flag" });
+    applyInit(plan);
+    assert.equal(configOf(root).tailwindDefaults, "flag");
+    assert.doesNotMatch(formatInitPlan(plan), /Tip:/);
+  }));
+
+test("by default init leaves the check off, and says how to turn it on", () =>
+  inTempApp((root) => {
+    const plan = planInit({ cwd: root });
+    applyInit(plan);
+    assert.equal("tailwindDefaults" in configOf(root), false);
+    assert.match(formatInitPlan(plan), /Tip: .*"tailwindDefaults": "flag"/);
+  }));
+
+test("init says nothing about it for a theme without a Tailwind @theme block", () =>
+  inTempApp(
+    (root) => assert.doesNotMatch(formatInitPlan(planInit({ cwd: root })), /tailwindDefaults/),
+    ":root {\n  --color-brand: #2ee6b8;\n}\n"
+  ));
+
+test("init says nothing about it when a config already exists, since it will not change it", () =>
+  inTempApp((root) => {
+    writeFileSync(join(root, "maddox.config.json"), '{"theme":"src/app/globals.css"}\n');
+    assert.doesNotMatch(formatInitPlan(planInit({ cwd: root })), /tailwindDefaults/);
+  }));
+
+test("the question turns the check on only for an explicit yes", async () => {
+  for (const yes of ["y", "Y", " yes "]) assert.equal(await askTailwindDefaults(async () => yes), "flag", yes);
+  for (const no of ["", "n", "no", "maybe"]) assert.equal(await askTailwindDefaults(async () => no), undefined, no);
 });

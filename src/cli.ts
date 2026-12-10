@@ -194,7 +194,7 @@ async function initCommand(args: string[]) {
   if (args.includes("--help") || args.includes("-h")) {
     console.log(
       "Usage: maddox init [--dry-run] [--yes] [--theme <css>] [--source <dir>] " +
-        "[--claude-settings local|shared|skip] [--no-mcp] [--rules claude|agents|cursor|skip]\n" +
+        "[--claude-settings local|shared|skip] [--no-mcp] [--rules claude|agents|cursor|skip] [--tailwind-defaults ignore|flag]\n" +
         "  Detects your @theme / :root CSS tokens and sets up maddox.config.json,\n" +
         "  Claude Code PostToolUse hook, .mcp.json, and an optional rules snippet.\n" +
         "  Never overwrites existing entries. Use --dry-run to preview without writing."
@@ -222,6 +222,13 @@ async function initCommand(args: string[]) {
     process.exit(SCAN_ERROR);
   }
 
+  const tailwindRaw = argVal("--tailwind-defaults");
+  const tailwindDefaults = tailwindRaw === "flag" || tailwindRaw === "ignore" ? tailwindRaw : undefined;
+  if (tailwindRaw !== undefined && !tailwindDefaults) {
+    console.error(`Invalid --tailwind-defaults "${tailwindRaw}". Use: ignore or flag.`);
+    process.exit(SCAN_ERROR);
+  }
+
   try {
     const { formatInitPlan, runInitInteractive } = await import("./init.js");
     const result = await runInitInteractive({
@@ -233,6 +240,7 @@ async function initCommand(args: string[]) {
       claudeSettings,
       mcp: !args.includes("--no-mcp"),
       rules,
+      tailwindDefaults,
     });
     console.log(formatInitPlan(result));
     process.exit(result.theme ? 0 : SCAN_ERROR);

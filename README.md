@@ -1,6 +1,6 @@
 # maddox
 
-Scans source code — or a live deployed page — for design-token, motion, and component-state drift against your own design system.
+Checks source code, or a live deployed page, for colours, font sizes and spacing that drift from your own design tokens, and names the token to use. It can also check motion values and component states, if you give it a motion token file or a state contract.
 
 This is the open-source scanning engine behind [Maddox Engine](https://www.maddoxengine.com) — the same code the hosted dashboard and GitHub Action run, extracted so you can run it locally or in CI with no account required.
 
@@ -136,6 +136,8 @@ npm install -D maddox-engine          # local install (~60ms hook, zero network 
 npx maddox-engine init --dry-run      # preview exact changes first
 npx maddox-engine init                # interactive setup (never overwrites existing entries)
 ```
+
+On a Tailwind v4 project it also asks whether to report [Tailwind default colours](#tailwind-default-colours) your theme doesn't define (off unless you say yes; `--tailwind-defaults flag` sets it without asking).
 
 If `maddox-engine` is not installed locally, `maddox init` skips wiring the Claude Code hook so it never leaves a slow `npx -y` command running on every edit.
 

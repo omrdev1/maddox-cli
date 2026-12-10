@@ -36,6 +36,8 @@ export interface InitOptions {
   claudeSettings?: "local" | "shared" | "skip";
   mcp?: boolean;
   rules?: "claude" | "agents" | "cursor" | "skip";
+  /** Writes `"tailwindDefaults": "flag"` into a new config. Off unless asked for. */
+  tailwindDefaults?: "flag" | "ignore";
 }
 
 export interface PlannedAction {
@@ -51,6 +53,8 @@ export interface InitResult {
   source: string;
   dryRun: boolean;
   actions: PlannedAction[];
+  /** True when the Tailwind default colour check could be turned on here but was not. */
+  suggestTailwindDefaults?: boolean;
 }
 
 function findCssWithTokens(root: string): string | null {
@@ -126,7 +130,24 @@ function hasLocalBinary(root: string): boolean {
   }
 }
 
-function planConfigFile(root: string, themeRel: string, sourceRel: string): PlannedAction {
+/** The check reads Tailwind v4's palette, so it is only worth offering for a theme with an `@theme` block. */
+function isTailwindTheme(root: string, themeRel: string): boolean {
+  try {
+    return /@theme\b/.test(readFileSync(join(root, themeRel), "utf8"));
+  } catch {
+    return false;
+  }
+}
+
+const TAILWIND_QUESTION =
+  "Also report Tailwind's own colours (like bg-red-500) that your theme doesn't define? (y/N) ";
+
+export async function askTailwindDefaults(ask: (question: string) => Promise<string>): Promise<"flag" | undefined> {
+  const answer = (await ask(TAILWIND_QUESTION)).trim().toLowerCase();
+  return answer === "y" || answer === "yes" ? "flag" : undefined;
+}
+
+function planConfigFile(root: string, themeRel: string, sourceRel: string, tailwindDefaults?: "flag" | "ignore"): PlannedAction {
   const full = join(root, CONFIG_FILE);
   if (existsSync(full)) {
     return {
@@ -141,6 +162,7 @@ function planConfigFile(root: string, themeRel: string, sourceRel: string): Plan
         project: basename(root),
         theme: themeRel,
         source: sourceRel,
+        ...(tailwindDefaults === "flag" ? { tailwindDefaults } : {}),
       },
       null,
       2
@@ -291,7 +313,10 @@ export function planInit(options: InitOptions): InitResult {
   }
 
   const localBin = hasLocalBinary(root);
-  actions.push(planConfigFile(root, theme, source));
+  const config = planConfigFile(root, theme, source, options.tailwindDefaults);
+  actions.push(config);
+  const suggestTailwindDefaults =
+    config.kind === "create" && options.tailwindDefaults === undefined && isTailwindTheme(root, theme);
 
   const claudeMode = options.claudeSettings ?? "local";
   if (claudeMode !== "skip") {
@@ -307,7 +332,7 @@ export function planInit(options: InitOptions): InitResult {
     actions.push(planRulesFile(root, rulesMode));
   }
 
-  return { root, theme, source, dryRun: Boolean(options.dryRun), actions };
+  return { root, theme, source, dryRun: Boolean(options.dryRun), actions, suggestTailwindDefaults };
 }
 
 export function applyInit(result: InitResult): void {
@@ -333,6 +358,12 @@ export function formatInitPlan(result: InitResult): string {
     const tag = a.kind === "create" ? "[create]" : a.kind === "update" ? "[update]" : "[skip]  ";
     lines.push(`  ${tag} ${a.file} — ${a.summary}`);
   }
+  if (result.suggestTailwindDefaults) {
+    lines.push(
+      `Tip: Maddox can also report Tailwind's own colours (like bg-red-500) that your theme doesn't define. ` +
+        `Add "tailwindDefaults": "flag" to ${CONFIG_FILE}.`
+    );
+  }
   return lines.join("\n");
 }
 
@@ -345,9 +376,15 @@ export async function runInitInteractive(options: InitOptions): Promise<InitResu
 
   const rl = createInterface({ input, output });
   try {
-    output.write(`${formatInitPlan(result)}\n\n`);
+    let plan = result;
+    if (result.suggestTailwindDefaults) {
+      // "ignore" records that the question was answered, so the tip is not repeated after a "no".
+      const choice = (await askTailwindDefaults((q) => rl.question(q))) ?? "ignore";
+      plan = planInit({ ...options, tailwindDefaults: choice });
+    }
+    output.write(`${formatInitPlan(plan)}\n\n`);
     const kept: PlannedAction[] = [];
-    for (const action of result.actions) {
+    for (const action of plan.actions) {
       if (action.kind === "skip") {
         kept.push(action);
         continue;
@@ -359,7 +396,7 @@ export async function runInitInteractive(options: InitOptions): Promise<InitResu
         kept.push({ file: action.file, kind: "skip", summary: "skipped by user" });
       }
     }
-    const finalResult: InitResult = { ...result, actions: kept };
+    const finalResult: InitResult = { ...plan, actions: kept };
     applyInit(finalResult);
     return finalResult;
   } finally {

@@ -1,7 +1,7 @@
 {
   "name": "maddox-engine",
   "version": "0.14.2",
-  "description": "Scans source code or a live deployed page for design-token, motion, and component-state drift against your own design system — the same engine behind Maddox Engine's CI checks.",
+  "description": "Checks source code or a live page for colours, font sizes and spacing that drift from your design tokens, and names the token to use. Motion and component states too, when you define them.",
   "license": "MIT",
   "type": "module",
   "main": "./dist/core.js",
