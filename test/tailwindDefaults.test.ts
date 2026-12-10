@@ -188,6 +188,53 @@ test("audit() in flag mode reports the finding and has nothing ignored", () =>
     assert.ok(!result.tailwindDefaultsIgnored);
   }));
 
+// ---- a tinted default is only pointed at a colour of a similar hue ----------------------------------------
+// `bg-red-50` is a few RGB steps from near-white, but an error box must never be "fixed" to a sidebar grey.
+
+const only = (cls: string, tokens: Record<string, string>) => {
+  const findings = diffUsages(extractFromContent("a.tsx", `<i className="${cls}" />`), truth(tokens, "flag"));
+  attachSuggestions(findings);
+  return findings[0];
+};
+
+test("a red tint is not suggested as a near-white grey", () => {
+  const f = only("bg-red-50", { "--color-sidebar": "oklch(0.985 0 0)" });
+  assert.equal(f.severity, "unrecognized");
+  assert.ok(!("nearestToken" in f));
+  assert.equal(f.suggestion, undefined);
+});
+
+test("a green tint is not suggested as a pink one, however close their values", () => {
+  const f = only("bg-green-50", { "--color-error-surface": "#fef2f2" });
+  assert.equal(f.severity, "unrecognized");
+  assert.ok(!("nearestToken" in f));
+});
+
+test("a red tint is still suggested as a red tint of the theme's own", () => {
+  const f = only("bg-red-50", { "--color-sidebar": "#fafafa", "--color-error-surface": "#fdf1f1" });
+  assert.equal(f.severity, "near-miss");
+  assert.equal(f.nearestToken, "--color-error-surface");
+  assert.equal(f.suggestion, "bg-error-surface");
+});
+
+test("a grey default is still suggested as a near-identical theme grey", () => {
+  const f = only("bg-gray-50", { "--color-sidebar": "#fafafa" });
+  assert.equal(f.severity, "near-miss");
+  assert.equal(f.nearestToken, "--color-sidebar");
+});
+
+test("plain black and white are reported but never auto-fixed to a themed colour", () => {
+  // A backdrop in black must not become `primary`, which turns light in dark mode.
+  for (const [cls, tokens] of [
+    ["bg-black/80", { "--color-primary": "#050505" }],
+    ["text-white", { "--color-card": "#fefefe" }],
+  ] as const) {
+    const f = only(cls, tokens);
+    assert.equal(f.severity, "near-miss", cls);
+    assert.equal(f.suggestion, undefined, cls);
+  }
+});
+
 // ---- suggested new tokens --------------------------------------------------------------------------------
 
 test("--suggest-tokens never proposes a token whose value is a class name", () => {

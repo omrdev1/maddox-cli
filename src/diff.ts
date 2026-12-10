@@ -254,6 +254,39 @@ export function countIgnoredTailwindDefaults(usages: RawUsage[], groundTruth: Gr
   return usages.filter((usage) => usage.tokenRef && isTailwindDefaultColour(usage.tokenRef, groundTruth)).length;
 }
 
+// Tailwind's greys. Every other palette name says the colour is meant to have a hue.
+const NEUTRAL_PALETTES = new Set(["slate", "gray", "zinc", "neutral", "stone", "mauve", "olive", "mist", "taupe", "white", "black"]);
+// Channels closer together than this read as grey; hues further apart than this are different colours.
+const GREY_CHANNEL_SPREAD = 8;
+const SAME_HUE_DEGREES = 40;
+
+/** Hue in degrees, or null for a grey. */
+function hueOf([r, g, b]: Rgb): number | null {
+  const max = Math.max(r, g, b);
+  const spread = max - Math.min(r, g, b);
+  if (spread < GREY_CHANNEL_SPREAD) return null;
+  const sector = max === r ? ((g - b) / spread + 6) % 6 : max === g ? (b - r) / spread + 2 : (r - g) / spread + 4;
+  return sector * 60;
+}
+
+// In RGB a pale tint is only a few steps from near-white, so `bg-red-50` would be pointed at a sidebar grey,
+// or at another colour's tint. A default with a hue is only compared with theme colours of a similar hue.
+function comparableTokens(name: string, tokens: GroundTruth["tokens"]): GroundTruth["tokens"] {
+  const palette = name.replace(/^--color-/, "").replace(/-\d+$/, "");
+  const rgb = parseColor(TAILWIND_DEFAULT_COLORS[name]);
+  const hue = !NEUTRAL_PALETTES.has(palette) && rgb ? hueOf(rgb) : null;
+  if (hue === null) return tokens;
+  return Object.fromEntries(
+    Object.entries(tokens).filter(([, value]) => {
+      const other = parseColor(value);
+      const otherHue = other ? hueOf(other) : null;
+      if (otherHue === null) return false;
+      const apart = Math.abs(hue - otherHue);
+      return Math.min(apart, 360 - apart) <= SAME_HUE_DEGREES;
+    })
+  );
+}
+
 // A Tailwind default colour the theme lacks, judged by how far its value is from the theme's colours. Never a
 // match: the code names a Tailwind default, not a token, even if a token happens to have the same value.
 function diffTailwindDefault(usage: RawUsage, groundTruth: GroundTruth): Finding {
@@ -261,7 +294,7 @@ function diffTailwindDefault(usage: RawUsage, groundTruth: GroundTruth): Finding
   const { tokenRef: _ref, paletteClass: _class, ...rest } = usage;
   void _ref;
   void _class;
-  const probe = diffColor({ ...rest, kind: "color", rawValue: TAILWIND_DEFAULT_COLORS[name] }, groundTruth.tokens);
+  const probe = diffColor({ ...rest, kind: "color", rawValue: TAILWIND_DEFAULT_COLORS[name] }, comparableTokens(name, groundTruth.tokens));
   return {
     ...rest,
     kind: "color",
