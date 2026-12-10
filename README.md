@@ -201,6 +201,7 @@ Turn it on with `"tailwindDefaults": "flag"` in `maddox.config.json`, `--tailwin
 
 - If your theme defines that name, it is a **match**, whatever value you gave it. `bg-gray-950` is on system when your theme defines `--color-gray-950`, even though Tailwind has its own `gray-950`.
 - If it does not, it is reported with `origin: "tailwind-default"`: **near-miss** when one of your colours is close (with a suggested class that keeps variants and opacity, e.g. `hover:bg-red-500/70` to `hover:bg-danger/70`), otherwise **unrecognized**. It is never a match, even if one of your tokens has the same value: the class still names a Tailwind default. Naming the colour in your `@theme` block, or switching to your own token, resolves it.
+- A default with a hue is only matched to a theme colour of a similar hue, so a pale red is never suggested as a near-white grey. Plain `black` and `white` are never auto-fixed, because the nearest themed colour may change in dark mode.
 
 With the default `ignore`, nothing about your report changes, and Maddox prints a note on stderr (and in the pull request comment) when it left some out, so you know the option exists.
 

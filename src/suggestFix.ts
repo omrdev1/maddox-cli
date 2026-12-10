@@ -26,6 +26,9 @@ export function suggestFix(finding: Finding): string | undefined {
   // A Tailwind palette class swaps its colour name for the token's, keeping variants and opacity:
   // `hover:bg-red-500/70` becomes `hover:bg-danger/70`. Only for utilities, never a compiled var().
   if (finding.origin === "tailwind-default") {
+    // Plain black and white are usually meant as themselves (a backdrop, text on a photo). The nearest
+    // themed colour may flip in dark mode, so it is named as a hint but never offered as a fix.
+    if (finding.defaultToken === "--color-black" || finding.defaultToken === "--color-white") return undefined;
     const from = finding.defaultToken?.replace(/^--color-/, "");
     const to = finding.nearestToken.replace(/^--color-/, "");
     if (!from || finding.rawValue.startsWith("var(") || !finding.nearestToken.startsWith("--color-")) return undefined;
