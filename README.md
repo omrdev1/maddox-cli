@@ -4,6 +4,8 @@ Checks source code, or a live deployed page, for colours, font sizes and spacing
 
 This is the open-source scanning engine behind [Maddox Engine](https://www.maddoxengine.com) — the same code the hosted dashboard and GitHub Action run, extracted so you can run it locally or in CI with no account required.
 
+To see it work before installing anything, [try the Lens playground](https://www.maddoxengine.com/lens) (hover an element, see what it is made of, snap it to the right token) or [scan a public page](https://www.maddoxengine.com/quick-scan).
+
 ## What it checks
 
 - **Colors** — every hex literal in your source (or a live page's rendered HTML/CSS), matched against your `@theme` tokens by exact value, then by RGB distance for near-misses.
@@ -18,14 +20,14 @@ With `--tailwind-defaults flag`, run on the components of two public projects (m
 
 | Project | Tailwind default colours the theme doesn't define | Raw hex |
 |---|---|---|
-| vercel/ai-chatbot (`a8989b5`) | 68, in 15 of 34 files | 4 |
+| vercel/chatbot (`a8989b5`, formerly ai-chatbot) | 68, in 15 of 34 files | 4 |
 | shadcn-ui/ui `apps/v4` (`c666d3c`) | 21, in 9 of 20 files | 0 |
 
 These are things to review, not necessarily bugs. [See an example and how it was measured](https://www.maddoxengine.com/real-world), or run it yourself:
 
 ```bash
-git clone https://github.com/vercel/ai-chatbot
-cd ai-chatbot && git checkout a8989b5
+git clone https://github.com/vercel/chatbot
+cd chatbot && git checkout a8989b5
 npx maddox-engine@0.14.1 components app/globals.css --tailwind-defaults flag
 ```
 
