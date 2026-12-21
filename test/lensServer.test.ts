@@ -200,6 +200,7 @@ test("GET /overlay.js serves the overlay only with the token in the query, as Ja
     const js = await ok.text();
     assert.ok(js.includes(srv.url) && js.includes(srv.token), "the overlay is wired to this server");
     new Function(js); // parses as JavaScript
+    assert.ok(js.includes(String.raw`/rgba?\(([^)]+)\)/`), "the page-colour regex keeps its escapes inside the template");
     // the query token opens only the overlay, never the API
     assert.equal((await fetch(`${srv.url}/edits?token=${srv.token}`)).status, 401);
   } finally {
