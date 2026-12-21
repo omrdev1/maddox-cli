@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
@@ -38,6 +39,8 @@ export interface InitOptions {
   rules?: "claude" | "agents" | "cursor" | "skip";
   /** Writes `"tailwindDefaults": "flag"` into a new config. Off unless asked for. */
   tailwindDefaults?: "flag" | "ignore";
+  /** Offers the git pre-commit hook. On unless `false` (`--no-pre-commit`). */
+  preCommit?: boolean;
 }
 
 export interface PlannedAction {
@@ -45,6 +48,8 @@ export interface PlannedAction {
   kind: "create" | "update" | "skip";
   summary: string;
   content?: string;
+  /** Written with the executable bit set (a git hook must be executable). */
+  executable?: boolean;
 }
 
 export interface InitResult {
@@ -267,6 +272,72 @@ function planMcpConfig(root: string, localBin: boolean): PlannedAction {
   };
 }
 
+const PRE_COMMIT_START = "# >>> maddox pre-commit (added by maddox init) >>>";
+const PRE_COMMIT_END = "# <<< maddox pre-commit <<<";
+
+function gitOut(args: string[], cwd: string): string | null {
+  try {
+    return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Offers the git pre-commit hook. It is only written where it is safe: a normal repository rooted here, with no
+ * `core.hooksPath` (Husky and similar) and no hook of the user's own that this could break. Everywhere else it
+ * says what to add by hand and leaves the files alone. Returns null when there is no git repository at all.
+ */
+function planPreCommitHook(root: string, localBin: boolean): PlannedAction | null {
+  const rel = ".git/hooks/pre-commit";
+  const command = localBin ? "./node_modules/.bin/maddox hook pre-commit" : "npx -y maddox-engine hook pre-commit";
+  const byHand = `add \`${command}\` to your pre-commit hook`;
+
+  const dotGit = join(root, ".git");
+  if (!existsSync(dotGit)) {
+    const top = gitOut(["rev-parse", "--show-toplevel"], root);
+    if (!top) return null;
+    return { file: rel, kind: "skip", summary: `this folder is inside a git repository rooted at ${top}; ${byHand} there` };
+  }
+  if (!statSync(dotGit).isDirectory()) {
+    return { file: rel, kind: "skip", summary: `this is a git worktree or submodule (hooks are shared); ${byHand}` };
+  }
+  const hooksPath = gitOut(["config", "--get", "core.hooksPath"], root);
+  if (hooksPath) {
+    return { file: rel, kind: "skip", summary: `core.hooksPath is set (${hooksPath}), so a hook manager owns your hooks; ${byHand}` };
+  }
+
+  const full = join(dotGit, "hooks", "pre-commit");
+  const block = `${PRE_COMMIT_START}\n${command} || exit 1\n${PRE_COMMIT_END}\n`;
+  if (!existsSync(full)) {
+    return {
+      file: rel,
+      kind: "create",
+      summary: `block commits that add hardcoded values (${command})`,
+      content: `#!/bin/sh\n${block}`,
+      executable: true,
+    };
+  }
+
+  const existing = readFileSync(full, "utf8");
+  if (existing.includes(PRE_COMMIT_START) || /maddox(-engine)?\s+hook\s+pre-commit/.test(existing)) {
+    return { file: rel, kind: "skip", summary: "Maddox pre-commit hook already installed" };
+  }
+  const firstLine = existing.split("\n", 1)[0] ?? "";
+  const isShell = !firstLine.startsWith("#!") || /\b(ba|z)?sh\b/.test(firstLine);
+  if (!isShell || /^\s*exec\s/m.test(existing)) {
+    return { file: rel, kind: "skip", summary: `a pre-commit hook of your own already exists and can't be extended safely; ${byHand}` };
+  }
+  const separator = existing.endsWith("\n") ? "" : "\n";
+  return {
+    file: rel,
+    kind: "update",
+    summary: `add a Maddox block to your existing pre-commit hook (${command})`,
+    content: `${existing}${separator}\n${block}`,
+    executable: true,
+  };
+}
+
 function planRulesFile(root: string, target: "claude" | "agents" | "cursor"): PlannedAction {
   const rel = target === "claude" ? "CLAUDE.md" : target === "agents" ? "AGENTS.md" : ".cursor/rules/maddox.mdc";
   const full = join(root, rel);
@@ -332,6 +403,11 @@ export function planInit(options: InitOptions): InitResult {
     actions.push(planRulesFile(root, rulesMode));
   }
 
+  if (options.preCommit !== false) {
+    const preCommit = planPreCommitHook(root, localBin);
+    if (preCommit) actions.push(preCommit);
+  }
+
   return { root, theme, source, dryRun: Boolean(options.dryRun), actions, suggestTailwindDefaults };
 }
 
@@ -342,6 +418,7 @@ export function applyInit(result: InitResult): void {
     const full = resolveInside(result.root, action.file);
     mkdirSync(dirname(full), { recursive: true });
     writeFileSync(full, action.content, "utf8");
+    if (action.executable) chmodSync(full, 0o755);
   }
 }
 
