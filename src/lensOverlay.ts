@@ -57,6 +57,15 @@ export function overlayScript(serverUrl: string, token: string): string {
     '.ok{color:var(--ok)}.warn{color:var(--warn)}.dim{color:var(--dim)}.err{color:var(--err)}' +
     'textarea{width:100%;background:var(--field);border:1px solid var(--btn-bd);border-radius:7px;padding:6px;font:inherit;margin-top:8px}' +
     '.msg{margin-top:8px}' +
+    '.tabs{display:flex;gap:4px;margin:-2px 0 10px}' +
+    '.tab{pointer-events:auto;cursor:pointer;background:none;border:0;color:var(--dim);font:inherit;padding:4px 9px;border-radius:6px}' +
+    '.tab:hover{color:var(--fg)}' +
+    '.tab.cur{background:var(--btn);color:var(--fg);font-weight:600}' +
+    '.item{padding:8px 0;border-top:1px solid var(--line)}' +
+    '.itemtop{display:flex;justify-content:space-between;gap:8px;align-items:baseline}' +
+    '.chip{font:600 10px/1 system-ui,sans-serif;text-transform:uppercase;letter-spacing:.05em}' +
+    '.small{padding:3px 8px;margin-top:6px;font-size:12px}' +
+    '.pre{margin:8px 0;padding:8px;max-height:230px;overflow:auto;white-space:pre;font:10.5px/1.55 ui-monospace,Menlo,monospace;background:var(--field);border:1px solid var(--btn-bd);border-radius:7px}' +
     '</style>' +
     '<div class="box"></div>' +
     '<div class="panel"></div>' +
@@ -88,6 +97,10 @@ export function overlayScript(serverUrl: string, token: string): string {
   var toggle = root.querySelector(".toggle");
   var active = false;
   var selected = null;
+  var tab = "inspect";
+  var queueCount = 0;
+  var tabButtons = {};
+  var body;
 
   function el(tag, cls, text) {
     var n = document.createElement(tag);
@@ -107,16 +120,55 @@ export function overlayScript(serverUrl: string, token: string): string {
     return { tag: tag, classes: classes, name: name, id: name.replace(/[^a-zA-Z0-9._-]/g, "") + "-" + h.toString(36) };
   }
 
+  // Inspect, Queue and MCP: the same three views as the Lens playground, but fed by your own project.
+  var tabs = el("div", "tabs");
+  [["inspect", "Inspect"], ["queue", "Queue"], ["mcp", "MCP"]].forEach(function (t) {
+    var b = el("button", "tab", t[1]);
+    b.addEventListener("click", function () { showTab(t[0]); });
+    tabs.appendChild(b);
+    tabButtons[t[0]] = b;
+  });
+  body = el("div");
+  panel.appendChild(tabs);
+  panel.appendChild(body);
+
+  function paintTabs() {
+    Object.keys(tabButtons).forEach(function (k) {
+      tabButtons[k].classList.toggle("cur", k === tab);
+      if (k === "queue") tabButtons[k].textContent = "Queue" + (queueCount ? " " + queueCount : "");
+    });
+  }
+
   function refreshCount() {
-    api("GET", "/edits").then(function (r) {
+    return api("GET", "/edits").then(function (r) {
+      queueCount = r.total;
       toggle.textContent = "Lens" + (r.total ? " \\u00b7 " + r.total + " queued" : "");
+      paintTabs();
+      return r;
     }).catch(function () { toggle.textContent = "Lens (server offline)"; });
+  }
+
+  function showError(err) {
+    body.textContent = "";
+    body.appendChild(el("div", "err", err.message));
+  }
+
+  function showTab(name) {
+    tab = name;
+    applyTone();
+    panel.style.display = "block";
+    paintTabs();
+    if (name === "queue") renderQueue();
+    else if (name === "mcp") renderMcp();
+    else if (selected) renderInspect(selected);
+    else { body.textContent = ""; body.appendChild(el("div", "dim", "Click any element on the page to inspect it.")); }
   }
 
   function setActive(on) {
     active = on;
     toggle.classList.toggle("on", on);
-    if (!on) { box.style.display = "none"; panel.style.display = "none"; selected = null; }
+    if (on) { showTab(tab); }
+    else { box.style.display = "none"; panel.style.display = "none"; selected = null; }
   }
   toggle.addEventListener("click", function () { setActive(!active); });
 
@@ -148,11 +200,61 @@ export function overlayScript(serverUrl: string, token: string): string {
 
   function select(node) {
     selected = node;
-    applyTone();
+    tab = "inspect";
+    showTab("inspect");
+  }
+
+  function renderQueue() {
+    body.textContent = "";
+    body.appendChild(el("div", "dim", "Loading..."));
+    refreshCount().then(function (r) {
+      if (!r) return;
+      body.textContent = "";
+      if (!r.edits.length) {
+        body.appendChild(el("div", "dim", "Nothing queued yet. Snap a value or pin a note and it appears here."));
+        return;
+      }
+      r.edits.forEach(function (e) {
+        var item = el("div", "item");
+        var top = el("div", "itemtop");
+        top.appendChild(el("span", "v", e.file + ":" + e.line));
+        top.appendChild(el("span", "chip " + (e.status === "applied" ? "ok" : e.status === "pending" ? "warn" : "dim"), e.status));
+        item.appendChild(top);
+        item.appendChild(el("div", "dim", e.elementName));
+        item.appendChild(el("div", "v", e.kind === "token-snap" ? e.property + ": " + e.before + " -> " + e.token : "note: " + (e.note || e.after)));
+        var rm = el("button", "btn small", "Remove");
+        rm.addEventListener("click", function () {
+          api("DELETE", "/edits/" + encodeURIComponent(e.id)).then(function () { renderQueue(); }).catch(showError);
+        });
+        item.appendChild(rm);
+        body.appendChild(item);
+      });
+      body.appendChild(el("div", "dim msg", "Your agent clears each one with resolve_visual_edit once the source uses the token."));
+    }).catch(showError);
+  }
+
+  function renderMcp() {
+    body.textContent = "";
+    body.appendChild(el("div", "dim", "Loading..."));
+    refreshCount().then(function (r) {
+      if (!r) return;
+      body.textContent = "";
+      body.appendChild(el("div", "", "What your agent reads from the list_visual_edits MCP tool. It makes each change in your source, then calls resolve_visual_edit."));
+      var json = JSON.stringify({ total: r.total, edits: r.edits }, null, 2);
+      body.appendChild(el("div", "pre", json));
+      var copy = el("button", "btn", "Copy JSON");
+      copy.addEventListener("click", function () {
+        var done = function () { copy.textContent = "Copied"; setTimeout(function () { copy.textContent = "Copy JSON"; }, 1500); };
+        if (navigator.clipboard) navigator.clipboard.writeText(json).then(done, function () {});
+      });
+      body.appendChild(copy);
+    }).catch(showError);
+  }
+
+  function renderInspect(node) {
     var info = describe(node);
-    panel.style.display = "block";
-    panel.textContent = "";
-    panel.appendChild(el("h4", "", info.name));
+    body.textContent = "";
+    body.appendChild(el("h4", "", info.name));
     var msg = el("div", "msg dim", "");
 
     PROPS.forEach(function (prop) {
@@ -165,7 +267,7 @@ export function overlayScript(serverUrl: string, token: string): string {
       var status = el("div", "dim", "checking...");
       cell.appendChild(status);
       row.appendChild(cell);
-      panel.appendChild(row);
+      body.appendChild(row);
 
       api("POST", "/lookup", { value: value, kind: prop.kind, role: prop.role }).then(function (r) {
         if (r.matched) {
@@ -200,7 +302,7 @@ export function overlayScript(serverUrl: string, token: string): string {
     var note = el("textarea");
     note.rows = 2;
     note.placeholder = "Pin a note for your coding agent...";
-    panel.appendChild(note);
+    body.appendChild(note);
     var pin = el("button", "btn", "Pin note");
     pin.addEventListener("click", function () {
       var text = note.value.trim();
@@ -217,10 +319,11 @@ export function overlayScript(serverUrl: string, token: string): string {
         });
       }).catch(function (err) { msg.className = "msg err"; msg.textContent = err.message; }).then(function () { pin.disabled = false; });
     });
-    panel.appendChild(pin);
-    panel.appendChild(msg);
+    body.appendChild(pin);
+    body.appendChild(msg);
   }
 
+  paintTabs();
   refreshCount();
 })();
 `;
