@@ -194,9 +194,9 @@ async function initCommand(args: string[]) {
   if (args.includes("--help") || args.includes("-h")) {
     console.log(
       "Usage: maddox init [--dry-run] [--yes] [--theme <css>] [--source <dir>] " +
-        "[--claude-settings local|shared|skip] [--no-mcp] [--rules claude|agents|cursor|skip] [--tailwind-defaults ignore|flag]\n" +
+        "[--claude-settings local|shared|skip] [--no-mcp] [--no-pre-commit] [--rules claude|agents|cursor|skip] [--tailwind-defaults ignore|flag]\n" +
         "  Detects your @theme / :root CSS tokens and sets up maddox.config.json,\n" +
-        "  Claude Code PostToolUse hook, .mcp.json, and an optional rules snippet.\n" +
+        "  Claude Code PostToolUse hook, .mcp.json, an optional rules snippet, and the git pre-commit hook.\n" +
         "  Never overwrites existing entries. Use --dry-run to preview without writing."
     );
     process.exit(0);
@@ -239,6 +239,7 @@ async function initCommand(args: string[]) {
       source: argVal("--source"),
       claudeSettings,
       mcp: !args.includes("--no-mcp"),
+      preCommit: !args.includes("--no-pre-commit"),
       rules,
       tailwindDefaults,
     });
@@ -338,7 +339,7 @@ async function main() {
         "  maddox mcp [--root <dir>] starts a read-only local MCP server over stdio (get_design_tokens, " +
         "find_token, check_code, scan_project).\n" +
         "  maddox init [--dry-run] [--yes] detects your theme CSS and wires maddox.config.json, Claude Code hook, " +
-        ".mcp.json, and agent rules without overwriting existing entries."
+        ".mcp.json, agent rules and the git pre-commit hook (--no-pre-commit to skip it) without overwriting existing entries."
     );
     process.exit(wantsHelp ? 0 : SCAN_ERROR);
   }

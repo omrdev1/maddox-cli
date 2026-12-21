@@ -129,6 +129,8 @@ Checks staged files against `maddox.config.json` and exits `1` when a commit add
 npx maddox-engine hook pre-commit
 ```
 
+`maddox init` offers to install this hook for you (see below). It only writes a hook where that is safe: a normal repository, no `core.hooksPath` (Husky and similar), and no hook of your own it could break. Otherwise it tells you the one line to add. Pass `--no-pre-commit` to skip it.
+
 #### One-command setup (`maddox init`)
 
 Install `maddox-engine` as a dev dependency, then run `maddox init` in your project root to detect your `@theme` or `:root` CSS file, write `maddox.config.json`, wire the fast local Claude Code `PostToolUse` hook (`.claude/settings.local.json` or `.claude/settings.json`), add the Maddox MCP server to `.mcp.json`, and optionally append a short design-token rules snippet to `CLAUDE.md`, `AGENTS.md`, or `.cursor/rules/maddox.mdc`:
@@ -142,6 +144,8 @@ npx maddox-engine init                # interactive setup (never overwrites exis
 On a Tailwind v4 project it also asks whether to report [Tailwind default colours](#tailwind-default-colours) your theme doesn't define (off unless you say yes; `--tailwind-defaults flag` sets it without asking).
 
 If `maddox-engine` is not installed locally, `maddox init` skips wiring the Claude Code hook so it never leaves a slow `npx -y` command running on every edit.
+
+In a git repository it also offers the [git pre-commit hook](#git-pre-commit): it creates `.git/hooks/pre-commit`, or adds a marked block to a shell hook you already have, and running `init` again changes nothing. It leaves your hooks alone when `core.hooksPath` is set (Husky and similar), in a git worktree, or when the repository root is above the project folder, and prints the one line to add instead. Without a local install the hook runs through `npx`, which adds about half a second to each commit. `--no-pre-commit` skips it.
 
 #### MCP server (Claude Code, Cursor, Windsurf, Codex, Antigravity)
 

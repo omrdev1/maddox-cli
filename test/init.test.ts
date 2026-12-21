@@ -1,6 +1,7 @@
 import test from "node:test";
+import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { applyInit, askTailwindDefaults, formatInitPlan, planInit } from "../src/init.js";
@@ -172,4 +173,133 @@ test("init says nothing about it when a config already exists, since it will not
 test("the question turns the check on only for an explicit yes", async () => {
   for (const yes of ["y", "Y", " yes "]) assert.equal(await askTailwindDefaults(async () => yes), "flag", yes);
   for (const no of ["", "n", "no", "maybe"]) assert.equal(await askTailwindDefaults(async () => no), undefined, no);
+});
+
+// ---- git pre-commit hook ----
+
+
+function makeGitApp(opts: { localBin?: boolean } = {}) {
+  const root = makeTempApp();
+  execFileSync("git", ["init", "-q"], { cwd: root });
+  if (opts.localBin) {
+    mkdirSync(join(root, "node_modules", ".bin"), { recursive: true });
+    writeFileSync(join(root, "node_modules", ".bin", "maddox"), "");
+  }
+  return root;
+}
+const hookPath = (root: string) => join(root, ".git", "hooks", "pre-commit");
+const preCommitAction = (root: string, extra: Record<string, unknown> = {}) =>
+  planInit({ cwd: root, ...extra }).actions.find((a) => a.file === ".git/hooks/pre-commit");
+
+test("pre-commit: no git repository means no hook action and no noise", () => {
+  const root = makeTempApp();
+  try {
+    assert.equal(preCommitAction(root), undefined);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("pre-commit: a plain repository gets an executable hook that uses the local binary", () => {
+  const root = makeGitApp({ localBin: true });
+  try {
+    const result = planInit({ cwd: root });
+    const action = result.actions.find((a) => a.file === ".git/hooks/pre-commit");
+    assert.equal(action?.kind, "create");
+    assert.equal(action?.executable, true);
+    assert.match(action?.content ?? "", /^#!\/bin\/sh\n/);
+    assert.match(action?.content ?? "", /\.\/node_modules\/\.bin\/maddox hook pre-commit \|\| exit 1/);
+    applyInit(result);
+    assert.equal(existsSync(hookPath(root)), true);
+    if (process.platform !== "win32") assert.ok((statSync(hookPath(root)).mode & 0o111) !== 0, "hook must be executable");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("pre-commit: without a local install it falls back to npx", () => {
+  const root = makeGitApp();
+  try {
+    assert.match(preCommitAction(root)?.content ?? "", /npx -y maddox-engine hook pre-commit \|\| exit 1/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("pre-commit: an existing shell hook gets a marked block appended, and a second run changes nothing", () => {
+  const root = makeGitApp({ localBin: true });
+  try {
+    writeFileSync(hookPath(root), "#!/bin/sh\necho linting\n", { mode: 0o755 });
+    const first = planInit({ cwd: root });
+    const action = first.actions.find((a) => a.file === ".git/hooks/pre-commit");
+    assert.equal(action?.kind, "update");
+    assert.match(action?.content ?? "", /^#!\/bin\/sh\necho linting\n/);
+    assert.match(action?.content ?? "", /maddox pre-commit \(added by maddox init\)/);
+    applyInit(first);
+    const again = preCommitAction(root);
+    assert.equal(again?.kind, "skip");
+    assert.match(again?.summary ?? "", /already installed/);
+    assert.equal(readFileSync(hookPath(root), "utf8").split("maddox hook pre-commit").length - 1, 1);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("pre-commit: a hook that ends with exec, or is not a shell script, is left alone with the line to add by hand", () => {
+  const root = makeGitApp({ localBin: true });
+  try {
+    writeFileSync(hookPath(root), "#!/bin/sh\nexec lefthook run pre-commit\n", { mode: 0o755 });
+    const exec = preCommitAction(root);
+    assert.equal(exec?.kind, "skip");
+    assert.match(exec?.summary ?? "", /add `\.\/node_modules\/\.bin\/maddox hook pre-commit`/);
+    writeFileSync(hookPath(root), "#!/usr/bin/env node\nconsole.log('x')\n", { mode: 0o755 });
+    assert.equal(preCommitAction(root)?.kind, "skip");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("pre-commit: core.hooksPath (Husky and similar) is never touched", () => {
+  const root = makeGitApp({ localBin: true });
+  try {
+    execFileSync("git", ["config", "core.hooksPath", ".husky"], { cwd: root });
+    const action = preCommitAction(root);
+    assert.equal(action?.kind, "skip");
+    assert.match(action?.summary ?? "", /core\.hooksPath is set \(\.husky\)/);
+    applyInit(planInit({ cwd: root }));
+    assert.equal(existsSync(hookPath(root)), false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("pre-commit: a subfolder of a larger repository and a worktree are skipped, not guessed at", () => {
+  const outer = mkdtempSync(join(tmpdir(), "maddox-init-outer-"));
+  try {
+    execFileSync("git", ["init", "-q"], { cwd: outer });
+    const inner = join(outer, "apps", "web");
+    mkdirSync(join(inner, "src", "app"), { recursive: true });
+    writeFileSync(join(inner, "src", "app", "globals.css"), "@theme {\n  --color-brand: #2ee6b8;\n}\n");
+    assert.match(preCommitAction(inner)?.summary ?? "", /inside a git repository rooted at/);
+
+    const wt = mkdtempSync(join(tmpdir(), "maddox-init-wt-"));
+    mkdirSync(join(wt, "src", "app"), { recursive: true });
+    writeFileSync(join(wt, "src", "app", "globals.css"), "@theme {\n  --color-brand: #2ee6b8;\n}\n");
+    writeFileSync(join(wt, ".git"), "gitdir: /somewhere/else/.git/worktrees/x\n");
+    assert.match(preCommitAction(wt)?.summary ?? "", /worktree or submodule/);
+    rmSync(wt, { recursive: true, force: true });
+  } finally {
+    rmSync(outer, { recursive: true, force: true });
+  }
+});
+
+test("pre-commit: --dry-run writes nothing and --no-pre-commit leaves the action out", () => {
+  const root = makeGitApp({ localBin: true });
+  try {
+    applyInit(planInit({ cwd: root, dryRun: true }));
+    assert.equal(existsSync(hookPath(root)), false);
+    assert.equal(preCommitAction(root, { preCommit: false }), undefined);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
