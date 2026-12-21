@@ -39,27 +39,49 @@ export function overlayScript(serverUrl: string, token: string): string {
   var root = host.attachShadow({ mode: "open" });
   root.innerHTML =
     '<style>' +
-    '.panel,.launch,.btn,textarea{font:13px/1.4 system-ui,-apple-system,Segoe UI,sans-serif;color:#141a21}' +
+    '.panel,.launch,.btn,textarea{font:13px/1.4 system-ui,-apple-system,Segoe UI,sans-serif;color:var(--fg)}' +
     '*{box-sizing:border-box}' +
-    '.btn{pointer-events:auto;cursor:pointer;background:rgba(255,255,255,.62);border:1px solid rgba(58,72,90,.22);border-radius:7px;padding:6px 10px}' +
-    '.btn:hover{border-color:#047857;background:rgba(255,255,255,.85)}' +
+    '.btn{pointer-events:auto;cursor:pointer;background:var(--btn);border:1px solid var(--btn-bd);border-radius:7px;padding:6px 10px}' +
+    '.btn:hover{border-color:var(--ok);background:var(--btn-hover)}' +
     '.btn:disabled{opacity:.55;cursor:default}' +
     '.launch{position:fixed;right:16px;bottom:16px;display:flex;gap:6px;align-items:center}' +
-    '.launch .btn{background:rgba(244,247,250,.74);-webkit-backdrop-filter:blur(14px) saturate(1.15);backdrop-filter:blur(14px) saturate(1.15);box-shadow:0 1px 2px rgba(20,26,33,.1)}' +
-    '.launch .on{border-color:#047857;color:#047857}' +
-    '.box{position:fixed;border:2px solid #047857;background:rgba(4,120,87,.07);pointer-events:none;display:none}' +
-    '.panel{pointer-events:auto;position:fixed;right:16px;bottom:60px;width:340px;max-height:70vh;overflow:auto;background:rgba(244,247,250,.72);-webkit-backdrop-filter:blur(18px) saturate(1.2);backdrop-filter:blur(18px) saturate(1.2);border:1px solid rgba(255,255,255,.75);border-radius:10px;padding:12px;display:none;box-shadow:0 0 0 1px rgba(58,72,90,.16),0 10px 32px rgba(20,26,33,.14)}' +
+    '.btn.primary{background:#2ee6b8;border-color:#1fcfa3;color:#04231c;font-weight:600}' +
+    '.btn.primary:hover{background:#5af0cc;border-color:#1fcfa3}' +
+    '.launch .btn{box-shadow:0 1px 3px rgba(10,14,18,.22)}' +
+    '.launch .on{box-shadow:0 0 0 3px rgba(46,230,184,.4),0 1px 3px rgba(10,14,18,.22)}' +
+    '.box{position:fixed;border:2px solid var(--ring-accent);background:var(--box-fill);pointer-events:none;display:none}' +
+    '.panel{pointer-events:auto;position:fixed;right:16px;bottom:60px;width:340px;max-height:70vh;overflow:auto;background:var(--bg);-webkit-backdrop-filter:blur(18px) saturate(1.2);backdrop-filter:blur(18px) saturate(1.2);border:1px solid var(--edge);border-radius:10px;padding:12px;display:none;box-shadow:0 0 0 1px var(--hair),0 10px 32px var(--drop)}' +
     '.panel h4{margin:0 0 8px;font-size:13px;font-weight:600;word-break:break-all}' +
-    '.row{display:grid;grid-template-columns:96px 1fr;gap:4px 8px;padding:6px 0;border-top:1px solid rgba(58,72,90,.14)}' +
+    '.row{display:grid;grid-template-columns:96px 1fr;gap:4px 8px;padding:6px 0;border-top:1px solid var(--line)}' +
     '.row .v{font-family:ui-monospace,Menlo,monospace;word-break:break-all}' +
-    '.ok{color:#047857}.warn{color:#9a5b06}.dim{color:#5d6773}.err{color:#b42318}' +
-    'textarea{width:100%;background:rgba(255,255,255,.6);border:1px solid rgba(58,72,90,.22);border-radius:7px;padding:6px;font:inherit;margin-top:8px}' +
+    '.ok{color:var(--ok)}.warn{color:var(--warn)}.dim{color:var(--dim)}.err{color:var(--err)}' +
+    'textarea{width:100%;background:var(--field);border:1px solid var(--btn-bd);border-radius:7px;padding:6px;font:inherit;margin-top:8px}' +
     '.msg{margin-top:8px}' +
     '</style>' +
     '<div class="box"></div>' +
     '<div class="panel"></div>' +
-    '<div class="launch"><button class="btn toggle">Lens</button></div>';
+    '<div class="launch"><button class="btn primary toggle">Lens</button></div>';
   document.documentElement.appendChild(host);
+
+  // The panel picks its tone from the page behind it: a dark frosted panel on light pages, a light frosted vellum on dark ones.
+  var ON_LIGHT = { "--bg": "rgba(22,26,32,.84)", "--fg": "#eef2f6", "--dim": "#9aa5b1", "--line": "rgba(255,255,255,.12)", "--btn": "rgba(255,255,255,.09)", "--btn-bd": "rgba(255,255,255,.22)", "--btn-hover": "rgba(255,255,255,.17)", "--field": "rgba(255,255,255,.08)", "--edge": "rgba(255,255,255,.14)", "--hair": "rgba(10,14,18,.5)", "--drop": "rgba(10,14,18,.3)", "--ok": "#2ee6b8", "--warn": "#f2b84b", "--err": "#ff8a80", "--ring-accent": "#047857", "--box-fill": "rgba(4,120,87,.08)" };
+  var ON_DARK = { "--bg": "rgba(244,247,250,.88)", "--fg": "#141a21", "--dim": "#5d6773", "--line": "rgba(58,72,90,.14)", "--btn": "rgba(255,255,255,.62)", "--btn-bd": "rgba(58,72,90,.22)", "--btn-hover": "rgba(255,255,255,.85)", "--field": "rgba(255,255,255,.6)", "--edge": "rgba(255,255,255,.75)", "--hair": "rgba(58,72,90,.16)", "--drop": "rgba(20,26,33,.2)", "--ok": "#047857", "--warn": "#9a5b06", "--err": "#b42318", "--ring-accent": "#2ee6b8", "--box-fill": "rgba(46,230,184,.1)" };
+  function pageIsLight() {
+    var nodes = [document.body, document.documentElement];
+    for (var i = 0; i < nodes.length; i++) {
+      var m = getComputedStyle(nodes[i]).backgroundColor.match(/rgba?\\(([^)]+)\\)/);
+      if (!m) continue;
+      var v = m[1].split(",").map(parseFloat);
+      if (v.length > 3 && v[3] < 0.5) continue;
+      return (0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]) / 255 > 0.5;
+    }
+    return true;
+  }
+  function applyTone() {
+    var pal = pageIsLight() ? ON_LIGHT : ON_DARK;
+    for (var k in pal) host.style.setProperty(k, pal[k]);
+  }
+  applyTone();
 
   var box = root.querySelector(".box");
   var panel = root.querySelector(".panel");
@@ -126,6 +148,7 @@ export function overlayScript(serverUrl: string, token: string): string {
 
   function select(node) {
     selected = node;
+    applyTone();
     var info = describe(node);
     panel.style.display = "block";
     panel.textContent = "";
@@ -151,7 +174,7 @@ export function overlayScript(serverUrl: string, token: string): string {
         } else if (r.nearestToken) {
           status.className = "warn";
           status.textContent = "off-token. nearest: " + r.nearestToken + " (" + r.nearestValue + ") ";
-          var snap = el("button", "btn", "Snap to " + r.nearestToken);
+          var snap = el("button", "btn primary", "Snap to " + r.nearestToken);
           snap.addEventListener("click", function () {
             snap.disabled = true;
             locate(node, prop).then(function (cands) {
