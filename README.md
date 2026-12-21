@@ -149,7 +149,7 @@ In a git repository it also offers the [git pre-commit hook](#git-pre-commit): i
 
 #### MCP server (Claude Code, Cursor, Windsurf, Codex, Antigravity)
 
-`maddox mcp` runs a read-only local stdio MCP server so any MCP-capable coding agent can look up your real design tokens before writing styles and verify files afterward. Add to `.mcp.json` (or your IDE's MCP settings):
+`maddox mcp` runs a local stdio MCP server so any MCP-capable coding agent can look up your real design tokens before writing styles and verify files afterward. It never writes your source files. Add to `.mcp.json` (or your IDE's MCP settings):
 
 ```json
 {
@@ -162,11 +162,37 @@ In a git repository it also offers the [git pre-commit hook](#git-pre-commit): i
 }
 ```
 
-Tools exposed (all read-only, 100% local, zero network calls):
+Tools exposed (100% local, zero network calls; the first four are read-only):
 - `get_design_tokens` — lists project color, font-size, spacing, and motion tokens from `maddox.config.json`.
 - `find_token` — checks a raw value (e.g. `#e05244` or `19px`) and returns the exact match or nearest token and fix.
 - `check_code` — checks a single file (or proposed file content) for drift before writing.
 - `scan_project` — scans the project (or specific paths) and returns the local health score, counts, and top findings.
+- `list_visual_edits` — lists the edits queued from the [Lens overlay](#lens-edit-in-the-browser-fix-with-your-agent), each with a live status read from your source (read-only).
+- `resolve_visual_edit` — clears one queued edit by id once the source uses its token. The only thing it writes is `.maddox/lens-edits.json`, never your source.
+
+#### Lens: edit in the browser, fix with your agent
+
+The [Lens playground](https://www.maddoxengine.com/lens) shows the idea on a demo site. `maddox lens` does it on your own dev site: pick an element, see its colour, font size, padding and radius against your tokens, snap an off-token value to the nearest token, or pin a note. Each one is queued in `.maddox/lens-edits.json`, and your coding agent reads the queue with `list_visual_edits`, makes the change in the source, and calls `resolve_visual_edit`.
+
+```bash
+npx maddox-engine lens --origin http://localhost:3000 --token <16+ characters of your choice>
+```
+
+Then add the script tag it prints to your **development** pages only, for example in Next.js:
+
+```tsx
+{process.env.NODE_ENV === "development" && (
+  <Script src="http://127.0.0.1:4317/overlay.js?token=<your token>" strategy="afterInteractive" />
+)}
+```
+
+Click **Lens** (bottom right), then an element. Without `--token`, a new token is generated on every run, so the tag changes each time.
+
+What it does and does not do:
+- **It never writes your source files.** It writes one file, `.maddox/lens-edits.json` (add `.maddox/` to your `.gitignore`). Your agent makes the code change.
+- **It stays on your machine.** The server listens on `127.0.0.1` only, makes no network calls, answers only the origins you pass with `--origin`, needs the token on every request and rejects requests with an unexpected `Host` header.
+- **Where an edit points is a search, not proof.** A browser cannot know which line produced an element, so Maddox searches your source for the element's classes and the value, and records the best match with how it was found (`matched by classes` or `matched by value only, check it`). If it cannot find the value, it says so and records nothing. Values that come from a stylesheet or a build step (CSS-in-JS, generated class names) may not be found.
+- **Status is a check of the text near the recorded line.** `pending` means the old value is still there, `applied` means it is gone and the token is used, `unverifiable` means Maddox could not tell. It is not a build.
 
 Requires Node 20 or later.
 

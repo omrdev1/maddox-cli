@@ -90,18 +90,134 @@ async function connectPair(
   };
 }
 
-test("lists all four read-only, closed-world tools", async () => {
+test("lists the six local, closed-world tools; only resolve_visual_edit is not read-only, and it is never destructive", async () => {
   const root = makeTempProject();
   const pair = await connectPair(root);
   try {
     const { tools } = await pair.client.listTools();
     const names = tools.map((t) => t.name).sort();
-    assert.deepEqual(names, ["check_code", "find_token", "get_design_tokens", "scan_project"]);
+    assert.deepEqual(names, [
+      "check_code",
+      "find_token",
+      "get_design_tokens",
+      "list_visual_edits",
+      "resolve_visual_edit",
+      "scan_project",
+    ]);
     for (const tool of tools) {
-      assert.equal(tool.annotations?.readOnlyHint, true, `${tool.name} must be readOnlyHint`);
+      const writes = tool.name === "resolve_visual_edit";
+      assert.equal(tool.annotations?.readOnlyHint, !writes, `${tool.name} readOnlyHint`);
       assert.equal(tool.annotations?.destructiveHint, false, `${tool.name} must not be destructive`);
       assert.equal(tool.annotations?.openWorldHint, false, `${tool.name} must be closed-world`);
     }
+  } finally {
+    await pair.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+function queueEdits(root: string, edits: unknown[]) {
+  mkdirSync(join(root, ".maddox"), { recursive: true });
+  writeFileSync(join(root, ".maddox", "lens-edits.json"), JSON.stringify({ version: 1, edits }));
+}
+
+const snapEdit = {
+  id: "snap-button-bg",
+  elementId: "button",
+  elementName: "Save button",
+  file: "src/components/Button.tsx",
+  line: 2,
+  kind: "token-snap",
+  property: "background",
+  before: "#2ee5b7",
+  after: "var(--color-brand-mint)",
+  token: "--color-brand-mint",
+  createdAt: "2026-12-21T10:00:00.000Z",
+};
+const noteEdit = {
+  id: "note-button-1",
+  elementId: "button",
+  elementName: "Save button",
+  file: "src/components/Button.tsx",
+  line: 2,
+  kind: "agent-note",
+  before: "-",
+  after: "Make the label clearer",
+  note: "Make the label clearer",
+  createdAt: "2026-12-21T10:01:00.000Z",
+};
+
+test("list_visual_edits returns the queue with a live status for each edit", async () => {
+  const root = makeTempProject();
+  queueEdits(root, [snapEdit, noteEdit]);
+  const pair = await connectPair(root);
+  try {
+    const res = await pair.client.callTool({ name: "list_visual_edits", arguments: {} });
+    assert.notEqual(res.isError, true);
+    const sc = res.structuredContent as { total: number; edits: { id: string; status: string }[] };
+    assert.equal(sc.total, 2);
+    assert.deepEqual(sc.edits.map((e) => [e.id, e.status]), [["snap-button-bg", "pending"], ["note-button-1", "open"]]);
+    const text = (res.content as { text: string }[])[0].text;
+    assert.match(text, /src\/components\/Button\.tsx:2/);
+  } finally {
+    await pair.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("list_visual_edits says so when there is no queue, and reports a broken queue as an error", async () => {
+  const root = makeTempProject();
+  const pair = await connectPair(root);
+  try {
+    const empty = await pair.client.callTool({ name: "list_visual_edits", arguments: {} });
+    assert.notEqual(empty.isError, true);
+    assert.match((empty.content as { text: string }[])[0].text, /No queued visual edits/);
+    mkdirSync(join(root, ".maddox"), { recursive: true });
+    writeFileSync(join(root, ".maddox", "lens-edits.json"), "{ nope");
+    const broken = await pair.client.callTool({ name: "list_visual_edits", arguments: {} });
+    assert.equal(broken.isError, true);
+  } finally {
+    await pair.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("resolve_visual_edit refuses a snap that is still pending and leaves the queue and source untouched", async () => {
+  const root = makeTempProject();
+  queueEdits(root, [snapEdit]);
+  const before = readFileSync(join(root, "src/components/Button.tsx"), "utf8");
+  const pair = await connectPair(root);
+  try {
+    const res = await pair.client.callTool({ name: "resolve_visual_edit", arguments: { id: "snap-button-bg" } });
+    const sc = res.structuredContent as { resolved: boolean; status: string };
+    assert.equal(sc.resolved, false);
+    assert.equal(sc.status, "pending");
+    assert.equal(JSON.parse(readFileSync(join(root, ".maddox/lens-edits.json"), "utf8")).edits.length, 1);
+    assert.equal(readFileSync(join(root, "src/components/Button.tsx"), "utf8"), before);
+  } finally {
+    await pair.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("resolve_visual_edit clears a snap once the source uses the token, and a note on request", async () => {
+  const root = makeTempProject();
+  queueEdits(root, [snapEdit, noteEdit]);
+  writeFileSync(
+    join(root, "src/components/Button.tsx"),
+    `export function Button() {\n  return <button className="bg-brand-mint">Save</button>;\n}\n`
+  );
+  const pair = await connectPair(root);
+  try {
+    const snap = await pair.client.callTool({ name: "resolve_visual_edit", arguments: { id: "snap-button-bg" } });
+    assert.equal((snap.structuredContent as { resolved: boolean }).resolved, true);
+    const note = await pair.client.callTool({ name: "resolve_visual_edit", arguments: { id: "note-button-1" } });
+    assert.equal((note.structuredContent as { resolved: boolean }).resolved, true);
+    assert.equal(JSON.parse(readFileSync(join(root, ".maddox/lens-edits.json"), "utf8")).edits.length, 0);
+    const missing = await pair.client.callTool({ name: "resolve_visual_edit", arguments: { id: "nope" } });
+    assert.equal(missing.isError, true);
+    const noId = await pair.client.callTool({ name: "resolve_visual_edit", arguments: {} });
+    assert.equal(noId.isError, true);
   } finally {
     await pair.close();
     rmSync(root, { recursive: true, force: true });
