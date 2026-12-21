@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import {
   applyFixes,
   audit,
@@ -166,6 +167,60 @@ async function hookCommand(args: string[]) {
   process.exit(SCAN_ERROR);
 }
 
+// `maddox lens [--root <dir>] [--port <n>] [--origin <url>]...`: the local Lens server for the dev-site overlay.
+async function lensCommand(args: string[]) {
+  if (args.includes("--help") || args.includes("-h")) {
+    console.log(
+      "Usage: maddox lens [--root <project-dir>] [--port <n>] [--token <secret>] --origin <dev-site-url> [--origin <url> ...]\n" +
+        "  Starts a local server (127.0.0.1 only, per-run token, no network calls) so the Lens overlay on your own dev site\n" +
+        "  can queue token snaps and notes into .maddox/lens-edits.json. Your coding agent reads them with the\n" +
+        "  list_visual_edits MCP tool. It never writes your source files. --token keeps the same token between runs\n" +
+        "  (16+ characters, dev only) so the script tag in your dev site does not change."
+    );
+    process.exit(0);
+  }
+  const value = (flag: string) => {
+    const at = args.indexOf(flag);
+    return at !== -1 ? args[at + 1] : undefined;
+  };
+  const origins = args.flatMap((a, i) => (a === "--origin" && args[i + 1] ? [args[i + 1].replace(/\/$/, "")] : []));
+  if (origins.length === 0) {
+    console.error("maddox lens needs --origin <your dev site>, e.g. --origin http://localhost:3000");
+    process.exit(SCAN_ERROR);
+  }
+  const port = value("--port") !== undefined ? Number(value("--port")) : undefined;
+  if (port !== undefined && (!Number.isInteger(port) || port < 0 || port > 65535)) {
+    console.error("--port must be a whole number from 0 to 65535.");
+    process.exit(SCAN_ERROR);
+  }
+  const token = value("--token");
+  if (token !== undefined && token.length < 16) {
+    console.error("--token must be at least 16 characters.");
+    process.exit(SCAN_ERROR);
+  }
+  try {
+    const { startLensServer } = await import("./lensServer.js");
+    const server = await startLensServer({
+      root: resolve(value("--root") ?? process.cwd()),
+      allowedOrigins: origins,
+      ...(port !== undefined ? { port } : {}),
+      ...(token !== undefined ? { token } : {}),
+      version: packageVersion(),
+    });
+    console.log(`Maddox Lens server running at ${server.url}`);
+    console.log(`Allowed origins: ${origins.join(", ")}`);
+    console.log("Add this to your dev site only (never production):");
+    console.log(`  <script src="${server.url}/overlay.js?token=${server.token}"></script>`);
+    console.log("Queued edits are written to .maddox/lens-edits.json. Press Ctrl+C to stop.");
+    const stop = () => void server.close().then(() => process.exit(0));
+    process.on("SIGINT", stop);
+    process.on("SIGTERM", stop);
+  } catch (err) {
+    console.error(`Maddox Lens server could not start: ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(SCAN_ERROR);
+  }
+}
+
 // `maddox mcp [--root <dir>]`: starts the read-only local MCP stdio server.
 // Dynamically imports ./mcp.js so `check` and `hook` never load the MCP SDK.
 async function mcpCommand(args: string[]) {
@@ -173,7 +228,7 @@ async function mcpCommand(args: string[]) {
     console.log(
       "Usage: maddox mcp [--root <project-dir>]\n" +
         "  Starts the read-only local Maddox MCP server over stdio.\n" +
-        "  Exposes: get_design_tokens, find_token, check_code, scan_project."
+        "  Exposes: get_design_tokens, find_token, check_code, scan_project, list_visual_edits, resolve_visual_edit."
     );
     process.exit(0);
   }
@@ -274,6 +329,7 @@ async function main() {
   if (first === "check") return checkCommand(process.argv.slice(3));
   if (first === "hook") return hookCommand(process.argv.slice(3));
   if (first === "mcp") return mcpCommand(process.argv.slice(3));
+  if (first === "lens") return lensCommand(process.argv.slice(3));
   if (first === "init") return initCommand(process.argv.slice(3));
   if (first && RESERVED_SUBCOMMANDS.has(first)) {
     console.error(`"maddox ${first}" is not available in this version yet. To scan a folder named ${first}, use ./${first}.`);
@@ -336,8 +392,10 @@ async function main() {
         "new drift back to the agent (`--insist` asks Claude Code to address it before continuing).\n" +
         "  maddox hook pre-commit [--all] blocks git commits that add drift in staged files (`--all` checks " +
         "all drift in staged files, not only what the commit adds).\n" +
-        "  maddox mcp [--root <dir>] starts a read-only local MCP server over stdio (get_design_tokens, " +
-        "find_token, check_code, scan_project).\n" +
+        "  maddox mcp [--root <dir>] starts a local MCP server over stdio (get_design_tokens, " +
+        "find_token, check_code, scan_project; list_visual_edits, resolve_visual_edit for Lens edits).\n" +
+        "  maddox lens --origin <dev-site-url> [--port <n>] starts the local Lens server (127.0.0.1 only) that queues " +
+        "overlay edits into .maddox/lens-edits.json.\n" +
         "  maddox init [--dry-run] [--yes] detects your theme CSS and wires maddox.config.json, Claude Code hook, " +
         ".mcp.json, agent rules and the git pre-commit hook (--no-pre-commit to skip it) without overwriting existing entries."
     );

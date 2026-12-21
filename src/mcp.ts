@@ -1,5 +1,5 @@
 import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -12,7 +12,9 @@ import { diffUsages } from "./diff.js";
 import { nearestNote } from "./format.js";
 import { loadGroundTruth, loadStateContract } from "./groundTruth.js";
 import { healthScore } from "./healthScore.js";
+import { LENS_QUEUE_FILE, LensQueueError, editStatus, readQueue, removeEdit } from "./lensQueue.js";
 import { attachSuggestions } from "./suggestFix.js";
+import { detectValueKind } from "./valueKind.js";
 import type { Finding, GroundTruth, StateContract } from "./types.js";
 
 const DEFAULT_TOKEN_LIMIT = 150;
@@ -30,11 +32,20 @@ const READ_ONLY_ANNOTATIONS = {
   openWorldHint: false,
 } as const;
 
+/** Like READ_ONLY_ANNOTATIONS but for the one tool that edits the Lens queue file (never source, never destructive). */
+const QUEUE_WRITE_ANNOTATIONS = {
+  readOnlyHint: false,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: false,
+} as const;
+
 const SERVER_INSTRUCTIONS = [
   "Maddox Engine verifies source code against this project's local design tokens (colors, font sizes, spacing, motion, and component states).",
   "Before writing or editing UI styles, call get_design_tokens (or find_token for a specific value) so you use the project's real tokens up front.",
   "After writing or editing styles, call check_code on the changed file (or pass proposed content) and fix any reported drift before finishing.",
-  "All Maddox MCP tools are read-only and run 100% locally with zero network calls.",
+  "When a person has queued visual edits from the Maddox Lens overlay, call list_visual_edits, make each change in the source using the named token, then call resolve_visual_edit once the source uses it.",
+  "Maddox never writes your source files. All tools run 100% locally with zero network calls, and the only file resolve_visual_edit writes is .maddox/lens-edits.json.",
 ].join(" ");
 
 interface CachedProject {
@@ -71,12 +82,6 @@ function classifyCssToken(name: string, value: string): "color" | "font-size" | 
   if (/(?:^|[-_])(text|font[-_]?size|type|leading)(?:[-_]|$)/i.test(name)) return "font-size";
   if (/(?:^|[-_])(spacing|space|gap|padding|margin)(?:[-_]|$)/i.test(name)) return "spacing";
   return "spacing";
-}
-
-function detectValueKind(value: string): "color" | "font-size" | "spacing" | "motion" {
-  if (parseColor(value) !== null) return "color";
-  if (/^-?\d+(?:\.\d+)?(?:px|rem|em)$/i.test(value.trim())) return "spacing";
-  return "motion";
 }
 
 function formatFindingSummary(f: Finding) {
@@ -287,6 +292,25 @@ export function createMaddoxMcpServer(options: McpServerOptions = {}): Server {
           additionalProperties: false,
         },
         annotations: READ_ONLY_ANNOTATIONS,
+      },
+      {
+        name: "list_visual_edits",
+        description:
+          "List the visual edits a person queued from the Maddox Lens overlay (token snaps and pinned notes), each with a live status read from your source: pending, applied, open (a note), or unverifiable. Apply pending edits in the source, then call resolve_visual_edit.",
+        inputSchema: { type: "object", properties: {}, additionalProperties: false },
+        annotations: READ_ONLY_ANNOTATIONS,
+      },
+      {
+        name: "resolve_visual_edit",
+        description:
+          "Mark one queued visual edit as done by id, removing it from .maddox/lens-edits.json. A token snap is only cleared once the source near its line uses the token and the old value is gone; a note is cleared on request. Writes only the queue file, never your source.",
+        inputSchema: {
+          type: "object",
+          properties: { id: { type: "string", description: "The edit id from list_visual_edits." } },
+          required: ["id"],
+          additionalProperties: false,
+        },
+        annotations: QUEUE_WRITE_ANNOTATIONS,
       },
     ],
   }));
@@ -561,13 +585,60 @@ export function createMaddoxMcpServer(options: McpServerOptions = {}): Server {
         };
       }
 
+      if (name === "list_visual_edits" || name === "resolve_visual_edit") {
+        const configPath = findConfig(rootDir);
+        const queueRoot = configPath ? dirname(configPath) : rootDir;
+
+        if (name === "list_visual_edits") {
+          const edits = readQueue(queueRoot).map((e) => ({ ...e, ...editStatus(queueRoot, e) }));
+          if (edits.length === 0) {
+            return {
+              content: [{ type: "text", text: `No queued visual edits (${LENS_QUEUE_FILE}).` }],
+              structuredContent: { total: 0, edits: [] },
+            };
+          }
+          const lines = edits.map((e) => {
+            const what =
+              e.kind === "token-snap"
+                ? `${e.property ?? "value"}: ${e.before} -> ${e.token ?? e.after}`
+                : `note: ${e.note ?? e.after}`;
+            return `${e.id}  ${e.file}:${e.line}  [${e.status}] ${e.elementName}  ${what}`;
+          });
+          return {
+            content: [{ type: "text", text: `${edits.length} queued visual edit${edits.length === 1 ? "" : "s"}:\n${lines.join("\n")}` }],
+            structuredContent: { total: edits.length, edits },
+          };
+        }
+
+        const id = typeof args.id === "string" ? args.id : "";
+        if (!id) {
+          return { isError: true, content: [{ type: "text", text: "Missing required parameter: id." }] };
+        }
+        const edit = readQueue(queueRoot).find((e) => e.id === id);
+        if (!edit) {
+          return { isError: true, content: [{ type: "text", text: `No queued visual edit with id "${id}".` }] };
+        }
+        const state = editStatus(queueRoot, edit);
+        if (edit.kind === "token-snap" && state.status !== "applied") {
+          return {
+            content: [{ type: "text", text: `Not resolved: ${state.reason} Apply the change in the source, then call resolve_visual_edit again.` }],
+            structuredContent: { resolved: false, id, status: state.status, reason: state.reason },
+          };
+        }
+        removeEdit(queueRoot, id);
+        return {
+          content: [{ type: "text", text: `Resolved ${id} and removed it from ${LENS_QUEUE_FILE}.` }],
+          structuredContent: { resolved: true, id, status: state.status, reason: state.reason },
+        };
+      }
+
       return {
         isError: true,
         content: [{ type: "text", text: `Unknown tool: ${name}` }],
       };
     } catch (err) {
       const message =
-        err instanceof ConfigError ? err.message : `Maddox MCP error: ${err instanceof Error ? err.message : String(err)}`;
+        err instanceof ConfigError || err instanceof LensQueueError ? err.message : `Maddox MCP error: ${err instanceof Error ? err.message : String(err)}`;
       return {
         isError: true,
         content: [{ type: "text", text: message }],
