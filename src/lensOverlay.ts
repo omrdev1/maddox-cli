@@ -50,7 +50,7 @@ export function overlayScript(serverUrl: string, token: string): string {
     '.launch .btn{box-shadow:0 1px 3px rgba(10,14,18,.22)}' +
     '.launch .on{box-shadow:0 0 0 3px rgba(46,230,184,.4),0 1px 3px rgba(10,14,18,.22)}' +
     '.box{position:fixed;border:2px solid var(--ring-accent);background:var(--box-fill);pointer-events:none;display:none}' +
-    '.panel{pointer-events:auto;position:fixed;right:16px;bottom:60px;width:340px;max-height:70vh;overflow:auto;background:var(--bg);-webkit-backdrop-filter:blur(18px) saturate(1.2);backdrop-filter:blur(18px) saturate(1.2);border:1px solid var(--edge);border-radius:10px;padding:12px;display:none;box-shadow:0 0 0 1px var(--hair),0 10px 32px var(--drop)}' +
+    '.panel{pointer-events:auto;position:fixed;right:16px;bottom:60px;width:340px;max-height:calc(100vh - 84px);overflow:auto;background:var(--bg);-webkit-backdrop-filter:blur(18px) saturate(1.2);backdrop-filter:blur(18px) saturate(1.2);border:1px solid var(--edge);border-radius:10px;padding:12px;display:none;box-shadow:0 0 0 1px var(--hair),0 10px 32px var(--drop)}' +
     '.panel h4{margin:0 0 8px;font-size:13px;font-weight:600;word-break:break-all}' +
     '.row{display:grid;grid-template-columns:96px 1fr;gap:4px 8px;padding:6px 0;border-top:1px solid var(--line)}' +
     '.row .v{font-family:ui-monospace,Menlo,monospace;word-break:break-all}' +
@@ -72,9 +72,9 @@ export function overlayScript(serverUrl: string, token: string): string {
     '<div class="launch"><button class="btn primary toggle">Lens</button></div>';
   document.documentElement.appendChild(host);
 
-  // The panel picks its tone from the page behind it: a dark frosted panel on light pages, a light frosted vellum on dark ones.
-  var ON_LIGHT = { "--bg": "rgba(22,26,32,.84)", "--fg": "#eef2f6", "--dim": "#9aa5b1", "--line": "rgba(255,255,255,.12)", "--btn": "rgba(255,255,255,.09)", "--btn-bd": "rgba(255,255,255,.22)", "--btn-hover": "rgba(255,255,255,.17)", "--field": "rgba(255,255,255,.08)", "--edge": "rgba(255,255,255,.14)", "--hair": "rgba(10,14,18,.5)", "--drop": "rgba(10,14,18,.3)", "--ok": "#2ee6b8", "--warn": "#f2b84b", "--err": "#ff8a80", "--ring-accent": "#047857", "--box-fill": "rgba(4,120,87,.08)" };
-  var ON_DARK = { "--bg": "rgba(244,247,250,.88)", "--fg": "#141a21", "--dim": "#5d6773", "--line": "rgba(58,72,90,.14)", "--btn": "rgba(255,255,255,.62)", "--btn-bd": "rgba(58,72,90,.22)", "--btn-hover": "rgba(255,255,255,.85)", "--field": "rgba(255,255,255,.6)", "--edge": "rgba(255,255,255,.75)", "--hair": "rgba(58,72,90,.16)", "--drop": "rgba(20,26,33,.2)", "--ok": "#047857", "--warn": "#9a5b06", "--err": "#b42318", "--ring-accent": "#2ee6b8", "--box-fill": "rgba(46,230,184,.1)" };
+  // The panel is a cool frosted vellum. On light pages it is a slightly deeper blue-grey so it separates from the page; on dark pages it is lighter. Text stays dark on both, so it is always clear.
+  var ON_LIGHT = { "--bg": "rgba(216,224,235,.8)", "--fg": "#0f1720", "--dim": "#4b5766", "--line": "rgba(15,23,32,.12)", "--btn": "rgba(255,255,255,.58)", "--btn-bd": "rgba(15,23,32,.2)", "--btn-hover": "rgba(255,255,255,.85)", "--field": "rgba(255,255,255,.55)", "--edge": "rgba(255,255,255,.75)", "--hair": "rgba(15,23,32,.14)", "--drop": "rgba(15,23,32,.2)", "--ok": "#047857", "--warn": "#8f5509", "--err": "#b42318", "--ring-accent": "#047857", "--box-fill": "rgba(4,120,87,.08)" };
+  var ON_DARK = { "--bg": "rgba(240,244,249,.9)", "--fg": "#0f1720", "--dim": "#566272", "--line": "rgba(15,23,32,.12)", "--btn": "rgba(255,255,255,.62)", "--btn-bd": "rgba(15,23,32,.2)", "--btn-hover": "rgba(255,255,255,.88)", "--field": "rgba(255,255,255,.6)", "--edge": "rgba(255,255,255,.8)", "--hair": "rgba(15,23,32,.16)", "--drop": "rgba(0,0,0,.35)", "--ok": "#047857", "--warn": "#8f5509", "--err": "#b42318", "--ring-accent": "#2ee6b8", "--box-fill": "rgba(46,230,184,.1)" };
   function pageIsLight() {
     var nodes = [document.body, document.documentElement];
     for (var i = 0; i < nodes.length; i++) {
@@ -175,7 +175,8 @@ export function overlayScript(serverUrl: string, token: string): string {
   function inHost(e) { return e.composedPath().indexOf(host) !== -1; }
 
   document.addEventListener("mousemove", function (e) {
-    if (!active || inHost(e)) return;
+    if (!active) return;
+    if (inHost(e)) { box.style.display = "none"; return; }
     var t = e.target;
     if (!(t instanceof Element)) return;
     var r = t.getBoundingClientRect();
