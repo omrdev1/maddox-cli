@@ -162,7 +162,7 @@ In a git repository it also offers the [git pre-commit hook](#git-pre-commit): i
 }
 ```
 
-Tools exposed (100% local, zero network calls; the first four are read-only):
+Tools exposed (100% local, zero network calls; the first five are read-only):
 - `get_design_tokens` — lists project color, font-size, spacing, and motion tokens from `maddox.config.json`.
 - `find_token` — checks a raw value (e.g. `#e05244` or `19px`) and returns the exact match or nearest token and fix.
 - `check_code` — checks a single file (or proposed file content) for drift before writing.
