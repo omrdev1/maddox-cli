@@ -197,6 +197,31 @@ function spacingCandidates(tokens: GroundTruth["tokens"]): TokenEntry[] {
   return Object.entries(tokens).filter(([name, value]) => SPACING_NAME_RE.test(name) && toPx(value) !== null);
 }
 
+// Tailwind's own default type and spacing scales (v4's theme). A Tailwind project that declares no steps still has these.
+const TAILWIND_TYPE_SCALE: Record<string, string> = {
+  "--text-xs": "0.75rem", "--text-sm": "0.875rem", "--text-base": "1rem", "--text-lg": "1.125rem", "--text-xl": "1.25rem",
+  "--text-2xl": "1.5rem", "--text-3xl": "1.875rem", "--text-4xl": "2.25rem", "--text-5xl": "3rem", "--text-6xl": "3.75rem",
+  "--text-7xl": "4.5rem", "--text-8xl": "6rem", "--text-9xl": "8rem",
+};
+// Utilities such as `p-4` are `var(--spacing) * 4`; these are the named steps, in units of 0.25rem.
+const TAILWIND_SPACING_STEPS = [0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 16, 20, 24, 28, 32, 36, 40, 44, 48, 52, 56, 60, 64, 72, 80, 96];
+
+/**
+ * With `tailwindDefaults: "flag"`, a theme that declares no font-size steps (or no spacing steps) is judged against
+ * Tailwind's default scale for that kind, so `px-[18px]` or `text-[12.5px]` is no longer invisible. A theme that
+ * declares its own steps keeps them. Without `flag`, nothing changes.
+ */
+function withTailwindScales(groundTruth: GroundTruth): { truth: GroundTruth; implied: Set<string> } {
+  if (groundTruth.tailwindDefaults !== "flag") return { truth: groundTruth, implied: new Set() };
+  const implied: Record<string, string> = {};
+  if (spacingCandidates(groundTruth.tokens).length === 0) {
+    for (const step of TAILWIND_SPACING_STEPS) implied[`--spacing-${step}`] = `${step * 0.25}rem`;
+    implied["--spacing-px"] = "1px";
+  }
+  if (fontSizeCandidates(groundTruth.tokens).length === 0) Object.assign(implied, TAILWIND_TYPE_SCALE);
+  return { truth: { ...groundTruth, tokens: { ...groundTruth.tokens, ...implied } }, implied: new Set(Object.keys(implied)) };
+}
+
 function diffLength(usage: LiteralUsage, candidates: TokenEntry[]): Finding {
   const exactMatch = candidates.find(([, value]) => value === usage.rawValue);
   if (exactMatch) {
@@ -330,7 +355,8 @@ function diffTokenRef(usage: RawUsage, groundTruth: GroundTruth): Finding | null
   return { ...rest, kind, severity: "match", nearestToken: name };
 }
 
-export function diffUsages(usages: RawUsage[], groundTruth: GroundTruth): Finding[] {
+export function diffUsages(usages: RawUsage[], truth: GroundTruth): Finding[] {
+  const { truth: groundTruth, implied } = withTailwindScales(truth);
   const comparableKinds = new Set(
     (["color", "font-size", "spacing", "motion"] as const).filter((kind) => hasTokensFor(kind, groundTruth))
   );
@@ -341,5 +367,6 @@ export function diffUsages(usages: RawUsage[], groundTruth: GroundTruth): Findin
     if (usage.kind === "font-size") return diffLength(usage, fontSizeCandidates(groundTruth.tokens));
     return diffLength(usage, spacingCandidates(groundTruth.tokens));
   });
-  return [...literals, ...refs.filter((f): f is Finding => f !== null)];
+  const findings = [...literals, ...refs.filter((f): f is Finding => f !== null)];
+  return implied.size === 0 ? findings : findings.map((f) => (f.nearestToken && implied.has(f.nearestToken) ? { ...f, impliedScale: true as const } : f));
 }

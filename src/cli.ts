@@ -382,7 +382,8 @@ async function main() {
         "`maddox` with no paths; flags still override it.\n" +
         "  --tailwind-defaults ignore|flag: with `flag`, Tailwind's own default colours that your theme does not " +
         "define (bg-red-500, text-white, or a compiled var(--color-red-500)) are reported like any other off-system " +
-        "colour. The default, `ignore`, leaves them out and prints a note when there are some. Also settable as " +
+        "colour; and when the theme declares no type or spacing steps, arbitrary font sizes and spacing are judged against " +
+        "Tailwind's default scales. The default, `ignore`, leaves all of that out and prints a note when there are some. Also settable as " +
         "\"tailwindDefaults\" in maddox.config.json.\n" +
         "  --suggest-tokens [--min-uses N] lists colours used N or more times (default 5) that your theme " +
         "doesn't name, as a ready-to-paste @theme block with the score you'd get by adding them.\n" +

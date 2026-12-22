@@ -50,7 +50,7 @@ Options:
 - `--fail-below <0-100>` — exit non-zero if the drift health score falls below this threshold; omit to never fail (unless your workspace has [central rules](#central-rules-scale))
 - `--api-key <key>` — upload the result to Maddox Cloud (see below); the `MADDOX_API_KEY` environment variable does the same and is the safer choice, because a flag value can end up in shell history
 
-- `--tailwind-defaults ignore|flag` — whether to report Tailwind's own default colours that your theme does not define (default: `ignore`; see [Tailwind default colours](#tailwind-default-colours))
+- `--tailwind-defaults ignore|flag` — whether to report Tailwind's own default colours, and arbitrary spacing and font sizes that are off Tailwind's default scales, when your theme does not define its own (default: `ignore`; see [Tailwind default colours](#tailwind-default-colours))
 - `--exclude <glob>` — skip matching files or directories (repeatable); a `.maddoxignore` file in the target directory (one glob per line) is applied too. Test, spec, story and mock files are skipped by default.
 
 ### Project config
@@ -239,7 +239,9 @@ Turn it on with `"tailwindDefaults": "flag"` in `maddox.config.json`, `--tailwin
 
 With the default `ignore`, nothing about your report changes, and Maddox prints a note on stderr (and in the pull request comment) when it left some out, so you know the option exists.
 
-Limits: this reads the palette from Tailwind v4's default theme and your `@theme` CSS. A Tailwind v3 `tailwind.config.js` palette is not read, so use `ignore` there. Colour utilities only: Tailwind's default spacing and type scales are not checked. A theme with no colour token that has a literal value gives Maddox nothing to compare with, so nothing is reported. Classes built at runtime (`bg-${color}-500`) cannot be seen. Mark a deliberate use with `maddox-ignore`, as for any value.
+**Spacing and font sizes.** With `flag`, a theme that declares no type steps (`--text-*`) is judged against Tailwind's default type scale, and a theme that declares no spacing steps (`--spacing-<step>`) against its default spacing scale, so an arbitrary `text-[12.5px]` or `px-[18px]` is reported instead of passing unseen. A theme that declares its own steps keeps them, and Tailwind's are not added. For a default spacing step the suggested value is `calc(var(--spacing)*4)`, because Tailwind v4 has one `--spacing` and builds the steps from it.
+
+Limits: this reads the palette from Tailwind v4's default theme and your `@theme` CSS. A Tailwind v3 `tailwind.config.js` palette is not read, so use `ignore` there. A theme with no colour token that has a literal value gives Maddox nothing to compare with, so nothing is reported. Classes built at runtime (`bg-${color}-500`) cannot be seen. Mark a deliberate use with `maddox-ignore`, as for any value.
 
 ### Maddox Cloud (optional)
 

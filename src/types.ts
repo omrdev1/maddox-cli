@@ -47,6 +47,8 @@ export interface Finding {
   column?: number;
   literal?: string;
   fixStyle?: FixStyle;
+  // True when the nearest step is one of Tailwind's own default steps rather than a token the theme declares.
+  impliedScale?: true;
   // What the colour is used for, from the property it sits in. Used to
   // avoid suggesting, say, a text token for a background.
   role?: ColorRole;

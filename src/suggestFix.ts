@@ -45,7 +45,9 @@ export function suggestFix(finding: Finding): string | undefined {
       // nearestToken is a "--token-name" CSS custom property name — the
       // replacement is how that token is actually consumed in Tailwind
       // v4 / plain CSS: var(--token-name).
-      const reference = `var(${finding.nearestToken})`;
+      // Tailwind v4 has one `--spacing` and builds steps from it, so a default step is `calc(var(--spacing)*N)`.
+      const step = finding.impliedScale && finding.kind === "spacing" ? /^--spacing-(.+)$/.exec(finding.nearestToken)?.[1] : undefined;
+      const reference = step === undefined ? `var(${finding.nearestToken})` : step === "px" ? "1px" : `calc(var(--spacing)*${step})`;
       if (finding.fixStyle === "tailwind") return `${finding.kind === "color" ? "color" : "length"}:${reference}`;
       if (finding.fixStyle === "js-number") return `"${reference}"`;
       return reference;
