@@ -447,3 +447,18 @@ test("a server created without a version reports the package version", async () 
     await server.close();
   }
 });
+
+test("the server's own instructions carry the same firm rule, for clients that never read a rules file", async () => {
+  const root = makeTempProject();
+  const { client, close } = await connectPair(root);
+  try {
+    const text = client.getInstructions() ?? "";
+    assert.match(text, /Do not write raw hex colou?rs/i);
+    assert.match(text, /nearest token/i);
+    assert.match(text, /maddox-ignore/);
+    assert.match(text, /add a named token/i);
+  } finally {
+    await close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});

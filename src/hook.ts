@@ -4,9 +4,10 @@ import { nearestNote } from "./format.js";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { checkWith, isCheckResult, MAX_CHECK_BYTES, prepareCheck, type CheckResult } from "./check.js";
+import { checkWith, isCheckResult, MAX_CHECK_BYTES, prepareCheck, type CheckContext, type CheckResult } from "./check.js";
 import { findConfig } from "./config.js";
 import { parseAlpha, parseColor } from "./color.js";
+import { countIgnoreDirectives, ignoreNote, neutraliseIgnores } from "./ignoreNote.js";
 import type { Finding } from "./types.js";
 
 // Agent and commit hooks over `maddox check`. Local only: no network, no API
@@ -238,7 +239,14 @@ export function claudeCodeHook(stdin: string, options: ClaudeHookOptions = {}): 
   // The file as it is now, read from disk rather than from tool_response.
   const afterResult = checkWith(ctx);
   const after = driftOnly(afterResult);
-  if (after.length === 0) return null;
+  // With `ignoreComments: "flag"`, an ignore comment this edit added is reported even when nothing else is, because
+  // it is exactly what makes the check come back clean.
+  const note = ctx.config.ignoreComments === "flag" ? ignoreNoteFor(ctx, payload.tool_name, toolInput, after, options) : null;
+  const respond = (message: string) =>
+    options.insist
+      ? { decision: "block", reason: message }
+      : { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: message } };
+  if (after.length === 0) return note ? respond(note) : null;
 
   let findings: Finding[];
   if (payload.tool_name === "Write") {
@@ -258,7 +266,7 @@ export function claudeCodeHook(stdin: string, options: ClaudeHookOptions = {}): 
     if (lines.size === 0) return null;
     findings = before === null ? after.filter((f) => lines.has(f.line)) : newDrift(driftOnly(checkWith(ctx, before)), after, lines);
   }
-  if (findings.length === 0) return null;
+  if (findings.length === 0) return note ? respond(note) : null;
 
   // Leave out what this session has already been told about this file.
   const relFile = afterResult.status === "checked" ? afterResult.file : ctx.file;
@@ -268,15 +276,42 @@ export function claudeCodeHook(stdin: string, options: ClaudeHookOptions = {}): 
     const seen = loadSeen(path);
     const seenSet = new Set(seen);
     const fresh = findings.filter((f) => !seenSet.has(`${relFile}|${driftKey(f)}`));
-    if (fresh.length === 0) return null;
+    if (fresh.length === 0) return note ? respond(note) : null;
     for (const f of fresh) seen.push(`${relFile}|${driftKey(f)}`);
     saveSeen(path, seen);
     findings = fresh;
   }
 
   const message = agentMessage(relFile, findings);
-  if (options.insist) return { decision: "block", reason: message };
-  return { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: message } };
+  return respond(note ? `${message}\n\n${note}` : message);
+}
+
+/** The note about ignore comments this edit added, or null when it added none. */
+function ignoreNoteFor(
+  ctx: CheckContext,
+  toolName: string,
+  toolInput: Record<string, unknown>,
+  shown: Finding[],
+  options: ClaudeHookOptions
+): string | null {
+  let afterText: string;
+  try {
+    afterText = readFileSync(ctx.path, "utf8");
+  } catch {
+    return null;
+  }
+  let added: number;
+  if (toolName === "Write") {
+    const git = options.git ?? runGit;
+    added = countIgnoreDirectives(afterText) - countIgnoreDirectives(git(["show", `HEAD:./${basename(ctx.path)}`], dirname(ctx.path)) ?? "");
+  } else {
+    const edits = toolName === "MultiEdit" ? (Array.isArray(toolInput.edits) ? (toolInput.edits as EditInput[]) : []) : [toolInput as EditInput];
+    added = edits.reduce((sum, e) => sum + countIgnoreDirectives(String(e.new_string ?? "")) - countIgnoreDirectives(String(e.old_string ?? "")), 0);
+  }
+  if (added <= 0) return null;
+  const visible = new Set(shown.map((f) => `${f.line}|${f.rawValue}`));
+  const hidden = driftOnly(checkWith(ctx, neutraliseIgnores(afterText))).filter((f) => !visible.has(`${f.line}|${f.rawValue}`));
+  return ignoreNote(added, hidden);
 }
 
 // ---------- git pre-commit ----------
