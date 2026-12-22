@@ -66,7 +66,8 @@ Put a `maddox.config.json` at your project root and run `npx maddox-engine` with
   "tokensStudio": "tokens.json",
   "exclude": ["legacy/**"],
   "project": "web",
-  "tailwindDefaults": "flag"
+  "tailwindDefaults": "flag",
+  "ignoreComments": "flag"
 }
 ```
 
@@ -107,6 +108,8 @@ Runs after `Edit`, `Write` or `MultiEdit` and tells the agent only about newly i
 
 Pass `--insist` (`./node_modules/.bin/maddox hook claude-code --insist`) to return a `"block"` decision so Claude addresses the drift before continuing. Install `maddox-engine` as a dev dependency (`npm install -D maddox-engine`) so the hook runs in about 60 ms with no network requests on a pinned version.
 
+**Keeping the check honest.** A `maddox-ignore` comment hides a value from Maddox, and a coding agent that has been handed raw values (a designer's spec, say) will sometimes add one to get a clean result. With `"ignoreComments": "flag"` in `maddox.config.json`, the hook reports an ignore comment that an edit *adds*, together with the values it hides, even when nothing else is wrong; with `--insist` it blocks until the agent deals with it. Exceptions the user wants stay allowed. The point is that they are visible, not that they are forbidden. The default is `"allow"`.
+
 #### Speed
 
 Measured on an Apple M1 Pro with Node 24, 40 runs each after warm-up, using the local install (`node_modules/.bin/maddox`). Bare Node startup is about 35 ms of every figure.
@@ -142,6 +145,8 @@ npx maddox-engine init                # interactive setup (never overwrites exis
 ```
 
 On a Tailwind v4 project it also asks whether to report [Tailwind default colours](#tailwind-default-colours) your theme doesn't define (off unless you say yes; `--tailwind-defaults flag` sets it without asking).
+
+**Refreshing the rules.** `init` never rewrites a Maddox block that already exists in your `CLAUDE.md`, `AGENTS.md` or Cursor rule, so a project set up with an older release keeps the older wording. To pick up the current wording, delete the block that starts at `<!-- maddox-rules -->` and run `npx maddox-engine init` again.
 
 If `maddox-engine` is not installed locally, `maddox init` skips wiring the Claude Code hook so it never leaves a slow `npx -y` command running on every edit.
 

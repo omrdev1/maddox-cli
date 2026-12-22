@@ -16,12 +16,14 @@ export interface MaddoxConfig {
   exclude: string[];
   project: string;
   tailwindDefaults?: TailwindDefaultsMode;
+  /** "flag": the agent hook reports a newly added maddox-ignore comment and what it hides. Default "allow". */
+  ignoreComments?: "allow" | "flag";
 }
 
 export class ConfigError extends Error {}
 
 const PATH_KEYS = ["theme", "source", "motion", "states", "tokensStudio"] as const;
-const KNOWN_KEYS = new Set<string>([...PATH_KEYS, "exclude", "project", "tailwindDefaults"]);
+const KNOWN_KEYS = new Set<string>([...PATH_KEYS, "exclude", "project", "tailwindDefaults", "ignoreComments"]);
 
 /** Walks up from `startDir` to the nearest config file, stopping at the repository root. */
 export function findConfig(startDir: string): string | null {
@@ -99,6 +101,10 @@ export function loadConfig(configPath: string): MaddoxConfig {
     throw new ConfigError(`"tailwindDefaults" must be "ignore" or "flag" in ${CONFIG_FILE}.`);
   }
 
+  if (body.ignoreComments !== undefined && body.ignoreComments !== "allow" && body.ignoreComments !== "flag") {
+    throw new ConfigError(`"ignoreComments" must be "allow" or "flag" in ${CONFIG_FILE}.`);
+  }
+
   return {
     root,
     theme: paths.theme!,
@@ -109,5 +115,6 @@ export function loadConfig(configPath: string): MaddoxConfig {
     exclude: (body.exclude as string[] | undefined) ?? [],
     project: (body.project as string | undefined) ?? basename(root),
     ...(body.tailwindDefaults ? { tailwindDefaults: body.tailwindDefaults as TailwindDefaultsMode } : {}),
+    ...(body.ignoreComments ? { ignoreComments: body.ignoreComments as "allow" | "flag" } : {}),
   };
 }

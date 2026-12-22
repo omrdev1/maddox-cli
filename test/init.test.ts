@@ -53,6 +53,12 @@ test("applyInit skips the Claude hook when maddox-engine is not installed locall
 
     const rules = readFileSync(join(root, "CLAUDE.md"), "utf8");
     assert.match(rules, /get_design_tokens/);
+    // The rule must be as firm as the plain human sentence that worked in testing: no raw values, map a spec's values to the
+    // nearest token and say so, never add an ignore comment unless the user asked.
+    assert.match(rules, /Do not write raw hex colou?rs/i);
+    assert.match(rules, /nearest token/i);
+    assert.match(rules, /maddox-ignore/);
+    assert.match(rules, /add a named token/i); // no close token: add one properly, do not stop and do not write a raw value
 
     // Re-running init must skip all 4 files cleanly
     const second = planInit({ cwd: root });
@@ -299,6 +305,27 @@ test("pre-commit: --dry-run writes nothing and --no-pre-commit leaves the action
     applyInit(planInit({ cwd: root, dryRun: true }));
     assert.equal(existsSync(hookPath(root)), false);
     assert.equal(preCommitAction(root, { preCommit: false }), undefined);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("init never rewrites an existing Maddox block, but a deleted block comes back in the current wording, once", () => {
+  const root = makeTempApp();
+  try {
+    const rules = join(root, "CLAUDE.md");
+    const mine = "# My project rules\n- keep it small\n";
+    // An earlier release's block is left alone.
+    writeFileSync(rules, `${mine}\n<!-- maddox-rules -->\n## Design tokens (Maddox)\n- old wording\n`);
+    assert.equal(planInit({ cwd: root }).actions.find((a) => a.file === "CLAUDE.md")?.kind, "skip");
+    // Delete the block and run init again: the current wording is added after the project's own lines.
+    writeFileSync(rules, mine);
+    applyInit(planInit({ cwd: root }));
+    const after = readFileSync(rules, "utf8");
+    assert.ok(after.startsWith(mine));
+    assert.equal(after.split("<!-- maddox-rules -->").length - 1, 1);
+    assert.match(after, /Do not write raw hex colou?rs/i);
+    assert.doesNotMatch(after, /old wording/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

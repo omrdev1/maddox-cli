@@ -42,7 +42,8 @@ const QUEUE_WRITE_ANNOTATIONS = {
 
 const SERVER_INSTRUCTIONS = [
   "Maddox Engine verifies source code against this project's local design tokens (colors, font sizes, spacing, motion, and component states).",
-  "Before writing or editing UI styles, call get_design_tokens (or find_token for a specific value) so you use the project's real tokens up front.",
+  "Use only this project's design tokens for colors, font sizes and spacing. Do not write raw hex colors, pixel sizes or one-off spacing values. Before writing or editing UI styles, call get_design_tokens (or find_token for a specific value) to find the right token.",
+  "If a spec or request gives raw values, map each one to the nearest token and say which you used; if no token is close, add a named token for it to the theme file instead of using the raw value, and say so. Do not add maddox-ignore comments unless the user asked for that exception.",
   "After writing or editing styles, call check_code on the changed file (or pass proposed content) and fix any reported drift before finishing.",
   "When a person has queued visual edits from the Maddox Lens overlay, call list_visual_edits, make each change in the source using the named token, then call resolve_visual_edit once the source uses it.",
   "Maddox never writes your source files. All tools run 100% locally with zero network calls, and the only file resolve_visual_edit writes is .maddox/lens-edits.json.",
