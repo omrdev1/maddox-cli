@@ -437,7 +437,7 @@ export function formatInitPlan(result: InitResult): string {
   }
   if (result.suggestTailwindDefaults) {
     lines.push(
-      `Tip: Maddox can also report Tailwind's own colours (like bg-red-500) that your theme doesn't define. ` +
+      `Tip: Maddox can also report Tailwind's own colours (like bg-red-500) that your theme doesn't define, and font sizes and spacing that are off Tailwind's default scales (like px-[18px]). ` +
         `Add "tailwindDefaults": "flag" to ${CONFIG_FILE}.`
     );
   }

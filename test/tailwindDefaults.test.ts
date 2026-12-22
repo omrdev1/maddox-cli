@@ -273,3 +273,51 @@ test("only a handful of stacked variants are read back, so a long chain cannot m
   assert.ok(u.rawValue.length <= 6 * 2 + "bg-red-500".length);
   assert.ok(u.rawValue.endsWith("bg-red-500"));
 });
+
+// ---- Tailwind's default type and spacing scales ---------------------------------------------------------------
+// A Tailwind project that declares no type or spacing steps still has a scale: Tailwind's own. In `flag` mode an
+// arbitrary `px-[18px]` or `text-[12.5px]` is judged against it. Without `flag`, nothing about them is judged.
+
+const SCALE_SRC = `<div className="px-[16px] py-[18px] text-[14px] text-[12.5px] gap-[10px]" />`;
+const judge = (tokens: Record<string, string>, mode?: "ignore" | "flag") =>
+  diffUsages(extractFromContent("a.tsx", SCALE_SRC), truth(tokens, mode));
+const sev = (findings: ReturnType<typeof judge>, raw: string) => findings.find((f) => f.rawValue === raw)?.severity;
+
+test("flag mode judges spacing and font sizes against Tailwind's defaults when the theme declares none", () => {
+  const f = judge(BRAND_BLUE, "flag");
+  assert.equal(sev(f, "16px"), "match");     // px-4
+  assert.equal(sev(f, "14px"), "match");     // text-sm
+  assert.equal(sev(f, "10px"), "match");     // gap-2.5, a half step on the default scale
+  assert.notEqual(sev(f, "18px"), "match");  // between px-4 and px-5
+  assert.notEqual(sev(f, "12.5px"), "match"); // between text-xs and text-sm
+  assert.ok(f.filter((x) => x.severity !== "match").every((x) => x.nearestToken !== undefined));
+});
+
+test("without flag, spacing and font sizes are not judged when the theme declares no scale (unchanged)", () => {
+  assert.deepEqual(judge(BRAND_BLUE, "ignore").map((f) => f.kind), []);
+  assert.deepEqual(judge(BRAND_BLUE).map((f) => f.kind), []);
+});
+
+test("a theme that declares its own type steps keeps its own, Tailwind's are not added", () => {
+  const f = judge({ ...BRAND_BLUE, "--text-body": "17px" }, "flag");
+  assert.notEqual(sev(f, "14px"), "match"); // text-sm would have matched
+  assert.equal(sev(f, "16px"), "match");    // spacing is still the default scale: it declared no spacing steps
+});
+
+test("a theme that declares its own spacing steps keeps its own", () => {
+  const f = judge({ ...BRAND_BLUE, "--spacing-3": "12px" }, "flag");
+  assert.notEqual(sev(f, "16px"), "match"); // px-4 would have matched
+  assert.equal(sev(f, "14px"), "match");    // type is still the default scale
+});
+
+test("the fix for a default spacing step uses Tailwind's real variable, not a made-up --spacing-4", () => {
+  const f = attachSuggestions(judge(BRAND_BLUE, "flag"));
+  const fix = (raw: string) => f.find((x) => x.rawValue === raw)?.suggestion;
+  assert.equal(fix("18px"), "length:calc(var(--spacing)*4)");   // nearest step is 4 (16px)
+  assert.equal(fix("12.5px"), "length:var(--text-xs)");           // --text-xs is a real Tailwind variable
+});
+
+test("a theme's own spacing step is still suggested as var(--name)", () => {
+  const f = attachSuggestions(judge({ ...BRAND_BLUE, "--spacing-3": "12px", "--spacing-5": "20px" }, "flag"));
+  assert.equal(f.find((x) => x.rawValue === "18px")?.suggestion, "length:var(--spacing-5)");
+});
