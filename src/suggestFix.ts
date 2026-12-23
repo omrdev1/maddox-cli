@@ -19,6 +19,7 @@ import type { Finding } from "./types.js";
 export function suggestFix(finding: Finding): string | undefined {
   if (!finding.nearestToken) return undefined;
   if (finding.severity !== "near-miss" && finding.severity !== "match") return undefined;
+  if (finding.negated) return undefined;
   // Already a token reference: nothing to fix.
   if (finding.rawValue.startsWith("var(")) return undefined;
   // A background pointed at a text token (or similar) is advice, not a fix.

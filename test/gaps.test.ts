@@ -87,9 +87,9 @@ test("reads JSX spacing strings and numbers, but not expressions or types", () =
   assert.deepEqual(of("a.tsx", tsx, "spacing"), ["12px", "4px"]);
 });
 
-test("reads single-value Tailwind spacing brackets, skipping negatives and multi-value brackets", () => {
+test("reads single-value Tailwind spacing brackets, negatives by their size, skipping multi-value brackets", () => {
   const tsx = 'className="p-[13px] mt-[1.5rem] gap-x-[6px] -mt-[8px] p-[10px_20px] w-[13px]"';
-  assert.deepEqual(of("a.tsx", tsx, "spacing"), ["13px", "1.5rem", "6px"]);
+  assert.deepEqual(of("a.tsx", tsx, "spacing"), ["13px", "1.5rem", "6px", "8px"]);
 });
 
 // ---------- diff ----------

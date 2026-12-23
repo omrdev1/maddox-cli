@@ -17,7 +17,8 @@ interface CssBlock {
 }
 
 function stripComments(css: string): string {
-  return css.replace(/\/\*[\s\S]*?\*\//g, "");
+  // Strings are matched first, so the `/*` in `@source "../dist/*.js"` does not start a comment.
+  return css.replace(/("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')|\/\*[\s\S]*?\*\//g, (_all, quoted?: string) => quoted ?? "");
 }
 
 function findClosingBrace(css: string, openIndex: number): number {

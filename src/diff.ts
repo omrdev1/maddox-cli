@@ -41,6 +41,7 @@ function colorDistance(a: Rgb, b: Rgb): number {
 // rgba(255,255,255,0.06), however close the RGB channels are. The other way
 // round is fine: a tint of a token colour is that token at lower opacity.
 const ALPHA_TOLERANCE = 0.02;
+const ROUNDING_DISTANCE = Math.sqrt(3);
 
 function diffColor(usage: LiteralUsage, tokens: GroundTruth["tokens"]): Finding {
   const usageRgb = parseColor(usage.rawValue);
@@ -51,23 +52,27 @@ function diffColor(usage: LiteralUsage, tokens: GroundTruth["tokens"]): Finding 
 
   // Nearest overall, and nearest whose name fits the colour's role (a
   // background shouldn't be pointed at a text token).
-  let nearest: { name: string; distance: number } | undefined;
-  let nearestFitting: { name: string; distance: number } | undefined;
+  type Near = { name: string; distance: number; converted: boolean };
+  let nearest: Near | undefined;
+  let nearestFitting: Near | undefined;
+  const isExact = (color: string) => /^(?:#|rgb)/i.test(color.trim()); // hex and rgb() name whole channel steps
   for (const [name, value] of Object.entries(tokens)) {
     const tokenRgb = parseColor(value);
     // An opaque colour never points at a more transparent token.
     if (!tokenRgb || parseAlpha(value) < usageAlpha - ALPHA_TOLERANCE) continue;
     const distance = colorDistance(usageRgb, tokenRgb);
-    if (!nearest || distance < nearest.distance) nearest = { name, distance };
+    const converted = !isExact(usage.rawValue) || !isExact(value);
+    if (!nearest || distance < nearest.distance) nearest = { name, distance, converted };
     if (!roleConflicts(usage.role, name) && (!nearestFitting || distance < nearestFitting.distance)) {
-      nearestFitting = { name, distance };
+      nearestFitting = { name, distance, converted };
     }
   }
   if (!nearest) return { ...usage, severity: "unrecognized" };
 
   const best = nearestFitting && nearestFitting.distance <= NEAR_MISS_RGB_THRESHOLD ? nearestFitting : nearest;
   // A tint of a token colour (the token at lower opacity) is on-system.
-  if (best.distance === 0) return { ...usage, severity: "match", nearestToken: best.name };
+  // For hsl() and oklch() one step per channel is rounding. Between hex and rgb() values it is a different colour.
+  if (best.distance <= (best.converted ? ROUNDING_DISTANCE : 0)) return { ...usage, severity: "match", nearestToken: best.name };
   if (best.distance <= NEAR_MISS_RGB_THRESHOLD) return { ...usage, severity: "near-miss", nearestToken: best.name };
   return unrecognized(usage, best.name, best.distance, NEAREST_HINT_RGB_THRESHOLD);
 }
