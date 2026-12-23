@@ -8,11 +8,22 @@ To see it work before installing anything, [try the Lens playground](https://www
 
 ## What it checks
 
-- **Colors** — every hex literal in your source (or a live page's rendered HTML/CSS), matched against your `@theme` tokens by exact value, then by RGB distance for near-misses.
+- **Colors** — hex, `rgb()`, `hsl()` and `oklch()` values in your source (or a live page's rendered HTML/CSS), matched against your `@theme` tokens by exact value, then by RGB distance for near-misses. With [strict checking](#tailwind-default-colours), also Tailwind's own colours that your theme doesn't define.
+- **Font sizes and spacing** — font size, padding, margin and gap, matched against the steps your theme declares. If it declares none, they are only checked with strict checking, against Tailwind's scale, and the report tells you when they were skipped.
 - **Motion** — durations and easings used in code, checked against your real motion tokens (duration against duration, ease against ease — never cross-compared). Source-scan only; see `--url` below.
 - **Component states** — an explicit contract you write yourself (a JSON file naming which states each kind of component must cover: `disabled`, `loading`, `error`, and so on). Confirms the state is referenced in the file; it doesn't verify it renders correctly — that's a static source check, not a visual one. Source-scan only.
 
-This is a source-code and rendered-output scanner, not a pixel/DOM visual-regression tool. It checks the values a page actually ships against the tokens that are supposed to govern them, so it catches drift that renders identically to a real token (and so produces zero visual diff) but was never written as one.
+This is a source-code and rendered-output scanner, not a pixel/DOM visual-regression tool. It checks the values in your code against the tokens that are supposed to govern them, so it catches a colour that is one shade off, which looks the same in a screenshot.
+
+**What it does not check:**
+
+- Whether a token is the right one. A success badge turned grey with a real grey token is clean to Maddox.
+- A raw value that equals a token exactly. It counts as a match, even though the token's name was not used.
+- Radius, width, height and shadow sizes, percentages, viewport units and `calc()`.
+- Files other than `.ts`, `.tsx`, `.js`, `.jsx` and `.css`, so not Vue or Svelte components, and the palette in a Tailwind v3 `tailwind.config.js`.
+- Classes built at runtime (`bg-${color}-500`).
+
+It also does not write better code for you. The rules `maddox init` adds tell your coding agent what to do; Maddox shows whether it did.
 
 ## On real projects
 
