@@ -66,7 +66,7 @@ Options:
 
 ### Project config
 
-Put a `maddox.config.json` at your project root and run `npx maddox-engine` with no paths. Command-line flags still override it.
+Put a `maddox.config.json` at your project root and run `npx maddox-engine` with no paths. Command-line flags still override it. If you pass paths, the config is not read, so pass `--tailwind-defaults flag` as well if you use strict checking.
 
 ```json
 {
@@ -438,6 +438,7 @@ jobs:
         with:
           target-dir: src
           theme-css: src/app/globals.css
+          tailwind-defaults: flag # strict checking; the Action does not read maddox.config.json
           github-token: ${{ secrets.GITHUB_TOKEN }}
           fail-below: "80"
 ```
