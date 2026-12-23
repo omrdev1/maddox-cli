@@ -22,6 +22,8 @@ export interface RawUsage {
   // True when the usage is a Tailwind palette utility (`bg-red-500`) rather than a var() reference or a
   // literal: `tokenRef` is then the theme variable the class reads (`--color-red-500`) and `rawValue` the class.
   paletteClass?: true;
+  // Set for a spacing class between Tailwind's named steps (`p-4.5`): the step it names. `kind` is then "token".
+  spacingStep?: number;
   // 1-based column and exact source text of the value (rawValue may be
   // normalized: lowercased hex, px for a bare JS number, seconds for ms).
   column?: number;
@@ -70,6 +72,11 @@ const TAILWIND_SPACING_RE = new RegExp(
   `(?<![\\w-])(?:p[xytrblse]?|m[xytrblse]?|gap(?:-[xy])?|space-[xy])-\\[(${LENGTH})\\]`,
   "g"
 );
+// Tailwind's named spacing steps, in units of `--spacing` (0.25rem). v4 also accepts anything between them (`p-4.5`, `gap-13`).
+export const TAILWIND_SPACING_STEPS = [0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 16, 20, 24, 28, 32, 36, 40, 44, 48, 52, 56, 60, 64, 72, 80, 96];
+const NAMED_SPACING_STEPS = new Set([0, ...TAILWIND_SPACING_STEPS]);
+// Not after `/` (a URL path such as `/p-123`), and not a negative, like the arbitrary values above.
+const SPACING_CLASS_RE = /(?<![\w/.-])(?:p[xytrblse]?|m[xytrblse]?|gap(?:-[xy])?|space-[xy])-(\d{1,3}(?:\.\d{1,2})?)(?![\w./%-])/g;
 const BARE_NUMBER_RE = new RegExp(`^${NUMBER}$`);
 // `[stroke='#fff']` is an attribute selector matching what a library renders
 // (shadcn's chart.tsx targets Recharts this way). Rewriting it to a token
@@ -255,6 +262,15 @@ function collectSpacing(file: string, content: string, usages: RawUsage[]): void
   }
 }
 
+// Only classes off the named steps are collected: whether they are drift is decided at diff time (tailwindDefaults).
+function collectSpacingClasses(file: string, content: string, usages: RawUsage[]): void {
+  for (const m of content.matchAll(SPACING_CLASS_RE)) {
+    const step = Number(m[1]);
+    if (NAMED_SPACING_STEPS.has(step)) continue;
+    usages.push({ ...usageAt(file, content, m.index, "token", m[0], m[0]), spacingStep: step });
+  }
+}
+
 const BLOCK_COMMENT_RE = /\/\*[\s\S]*?\*\//g;
 const LINE_COMMENT_RE = /(^|[^:'"\\])\/\/[^\n]*/gm;
 const CUSTOM_PROPERTY_DECLARATION_RE = /--[\w-]+\s*:[^;{}\n]*;?/g;
@@ -423,6 +439,7 @@ export function extractFromContent(file: string, rawContent: string): RawUsage[]
   collectSpacing(file, content, usages);
   collectTokenRefs(file, content, usages);
   collectPaletteClasses(file, content, usages);
+  collectSpacingClasses(file, content, usages);
 
   let m: RegExpExecArray | null;
   for (const re of [MOTION_DURATION_RE, MOTION_DELAY_RE, MOTION_STAGGER_RE]) {

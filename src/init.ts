@@ -25,7 +25,7 @@ const RULES_MARKER = "<!-- maddox-rules -->";
 const RULES_SNIPPET = `${RULES_MARKER}
 ## Design tokens (Maddox)
 - Use only this project's design tokens for colours, font sizes and spacing. Do not write raw hex colours, pixel sizes or one-off spacing values. Before writing or editing UI styles, call the Maddox MCP \`get_design_tokens\` (or \`find_token\`) tool to find the right token.
-- If a spec or request gives raw values (a hex colour, \`17px\`), map each one to the nearest token and say which you used. If no token is close, add a named token for it to the theme file instead of using the raw value, and say so.
+- If a spec or request gives raw values (a hex colour, \`17px\`), map each one to the nearest token and say which you used. Sizes and spacing always go to the nearest existing step (17px becomes 16px or 18px): do not add size or spacing tokens, or use in-between classes such as \`p-4.5\`, unless the user asked for a new step. If no colour token is close (a status colour, say), add a named token for it to the theme file instead of using the raw value, and say so.
 - After editing UI files, fix any token drift reported by the Maddox hook or \`check_code\` before finishing your turn. Do not add \`maddox-ignore\` comments unless the user asked for that exception.
 `;
 

@@ -456,6 +456,7 @@ test("the server's own instructions carry the same firm rule, for clients that n
     assert.match(text, /Do not write raw hex colou?rs/i);
     assert.match(text, /nearest token/i);
     assert.match(text, /maddox-ignore/);
+    assert.match(text, /do not add size or spacing tokens/i); // sizes go to the nearest step, new tokens are for colours
     assert.match(text, /add a named token/i);
   } finally {
     await close();
