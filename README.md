@@ -144,7 +144,7 @@ npx maddox-engine init --dry-run      # preview exact changes first
 npx maddox-engine init                # interactive setup (never overwrites existing entries)
 ```
 
-On a Tailwind v4 project it also asks whether to report [Tailwind default colours](#tailwind-default-colours) your theme doesn't define (off unless you say yes; `--tailwind-defaults flag` sets it without asking).
+On a new Tailwind v4 project it turns on strict checking (`"tailwindDefaults": "flag"`), which also reports [Tailwind default colours](#tailwind-default-colours) your theme doesn't define and sizes off Tailwind's scale. The agent hook then reports new ones and the pre-commit hook blocks them. Pass `--tailwind-defaults ignore`, or change the config, if you use those on purpose. A config you already have is never changed.
 
 **Refreshing the rules.** `init` never rewrites a Maddox block that already exists in your `CLAUDE.md`, `AGENTS.md` or Cursor rule, so a project set up with an older release keeps the older wording. To pick up the current wording, delete the block that starts at `<!-- maddox-rules -->` and run `npx maddox-engine init` again.
 
@@ -236,7 +236,7 @@ const brand = "#123456"; // maddox-ignore
 
 Tailwind ships a palette of its own (`red-500`, `zinc-700`, `white`). If your design system defines its own colours, a class such as `bg-red-500` or `text-white` quietly steps outside it, and by default Maddox does not report that: many projects use Tailwind's palette on purpose, and counting it would change their score.
 
-Turn it on with `"tailwindDefaults": "flag"` in `maddox.config.json`, `--tailwind-defaults flag`, or the Action's `tailwind-defaults: flag`. Then, for every colour utility (`bg-`, `text-`, `border-`, `ring-`, `fill-`, `stroke-`, gradient stops and the rest, with any variants and opacity, in source and `@apply`) and every compiled `var(--color-red-500)` on a scanned page:
+`maddox init` turns it on for new Tailwind v4 projects. To turn it on yourself, use `"tailwindDefaults": "flag"` in `maddox.config.json`, `--tailwind-defaults flag`, or the Action's `tailwind-defaults: flag`. Then, for every colour utility (`bg-`, `text-`, `border-`, `ring-`, `fill-`, `stroke-`, gradient stops and the rest, with any variants and opacity, in source and `@apply`) and every compiled `var(--color-red-500)` on a scanned page:
 
 - If your theme defines that name, it is a **match**, whatever value you gave it. `bg-gray-950` is on system when your theme defines `--color-gray-950`, even though Tailwind has its own `gray-950`.
 - If it does not, it is reported with `origin: "tailwind-default"`: **near-miss** when one of your colours is close (with a suggested class that keeps variants and opacity, e.g. `hover:bg-red-500/70` to `hover:bg-danger/70`), otherwise **unrecognized**. It is never a match, even if one of your tokens has the same value: the class still names a Tailwind default. Naming the colour in your `@theme` block, or switching to your own token, resolves it.
