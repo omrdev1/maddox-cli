@@ -8,6 +8,7 @@ import { checkWith, isCheckResult, MAX_CHECK_BYTES, prepareCheck, type CheckCont
 import { findConfig } from "./config.js";
 import { parseAlpha, parseColor } from "./color.js";
 import { countIgnoreDirectives, ignoreNote, neutraliseIgnores } from "./ignoreNote.js";
+import { copiedSinceCommit, sizeTokenNote } from "./sizeTokens.js";
 import type { Finding } from "./types.js";
 
 // Agent and commit hooks over `maddox check`. Local only: no network, no API
@@ -241,7 +242,9 @@ export function claudeCodeHook(stdin: string, options: ClaudeHookOptions = {}): 
   const after = driftOnly(afterResult);
   // With `ignoreComments: "flag"`, an ignore comment this edit added is reported even when nothing else is, because
   // it is exactly what makes the check come back clean.
-  const note = ctx.config.ignoreComments === "flag" ? ignoreNoteFor(ctx, payload.tool_name, toolInput, after, options) : null;
+  const ignored = ctx.config.ignoreComments === "flag" ? ignoreNoteFor(ctx, payload.tool_name, toolInput, after, options) : null;
+  const copied = ctx.path === ctx.config.theme ? copiedSizesNote(ctx, payload.session_id, options) : null;
+  const note = [ignored, copied].filter(Boolean).join("\n\n") || null;
   const respond = (message: string) =>
     options.insist
       ? { decision: "block", reason: message }
@@ -284,6 +287,19 @@ export function claudeCodeHook(stdin: string, options: ClaudeHookOptions = {}): 
 
   const message = agentMessage(relFile, findings);
   return respond(note ? `${message}\n\n${note}` : message);
+}
+
+/** The note about size tokens that copy raw values, leaving out those this session was already told about. */
+function copiedSizesNote(ctx: CheckContext, session: unknown, options: ClaudeHookOptions): string | null {
+  let copied = copiedSinceCommit(ctx.config, options.git ?? runGit);
+  if (typeof session === "string" && session) {
+    const path = sessionFile(options.stateDir ?? defaultStateDir(), session);
+    const seen = loadSeen(path);
+    const key = (t: { name: string; value: string }) => `size-token|${ctx.path}|${t.name}|${t.value}`;
+    copied = copied.filter((t) => !seen.includes(key(t)));
+    if (copied.length) saveSeen(path, [...seen, ...copied.map(key)]);
+  }
+  return copied.length ? sizeTokenNote(copied) : null;
 }
 
 /** The note about ignore comments this edit added, or null when it added none. */

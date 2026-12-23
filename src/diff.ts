@@ -1,7 +1,7 @@
 import { parseAlpha, parseColor, type Rgb } from "./color.js";
 import { roleConflicts } from "./tokenRoles.js";
 import { TAILWIND_DEFAULT_COLORS } from "./tailwindColors.js";
-import type { RawUsage } from "./extract.js";
+import { TAILWIND_SPACING_STEPS, type RawUsage } from "./extract.js";
 import type { Finding, GroundTruth } from "./types.js";
 
 // A literal value found in source (not a var() reference), with its real kind.
@@ -203,8 +203,12 @@ const TAILWIND_TYPE_SCALE: Record<string, string> = {
   "--text-2xl": "1.5rem", "--text-3xl": "1.875rem", "--text-4xl": "2.25rem", "--text-5xl": "3rem", "--text-6xl": "3.75rem",
   "--text-7xl": "4.5rem", "--text-8xl": "6rem", "--text-9xl": "8rem",
 };
-// Utilities such as `p-4` are `var(--spacing) * 4`; these are the named steps, in units of 0.25rem.
-const TAILWIND_SPACING_STEPS = [0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 16, 20, 24, 28, 32, 36, 40, 44, 48, 52, 56, 60, 64, 72, 80, 96];
+
+// Utilities such as `p-4` are `var(--spacing) * 4`; these are the named steps.
+const TAILWIND_SPACING_SCALE: Record<string, string> = {
+  ...Object.fromEntries(TAILWIND_SPACING_STEPS.map((step) => [`--spacing-${step}`, `${step * 0.25}rem`])),
+  "--spacing-px": "1px",
+};
 
 /**
  * With `tailwindDefaults: "flag"`, a theme that declares no font-size steps (or no spacing steps) is judged against
@@ -215,8 +219,7 @@ function withTailwindScales(groundTruth: GroundTruth): { truth: GroundTruth; imp
   if (groundTruth.tailwindDefaults !== "flag") return { truth: groundTruth, implied: new Set() };
   const implied: Record<string, string> = {};
   if (spacingCandidates(groundTruth.tokens).length === 0) {
-    for (const step of TAILWIND_SPACING_STEPS) implied[`--spacing-${step}`] = `${step * 0.25}rem`;
-    implied["--spacing-px"] = "1px";
+    Object.assign(implied, TAILWIND_SPACING_SCALE);
   }
   if (fontSizeCandidates(groundTruth.tokens).length === 0) Object.assign(implied, TAILWIND_TYPE_SCALE);
   return { truth: { ...groundTruth, tokens: { ...groundTruth.tokens, ...implied } }, implied: new Set(Object.keys(implied)) };
@@ -355,6 +358,45 @@ function diffTokenRef(usage: RawUsage, groundTruth: GroundTruth): Finding | null
   return { ...rest, kind, severity: "match", nearestToken: name };
 }
 
+// `p-4.5` is a value between Tailwind's steps written as a class. Tailwind v4 always has its own steps, so it is judged
+// against those as well as the theme's. A theme that changes the `--spacing` base gives the numbers another meaning.
+function diffSpacingClass(usage: RawUsage, step: number, groundTruth: GroundTruth): Finding | null {
+  const base = groundTruth.tokens["--spacing"];
+  if (groundTruth.tailwindDefaults !== "flag" || (base !== undefined && toPx(base) !== 4)) return null;
+  const { spacingStep: _step, tokenRef: _ref, ...rest } = usage;
+  void _step;
+  void _ref;
+  const own = spacingCandidates(groundTruth.tokens);
+  const found = diffLength({ ...rest, kind: "spacing", rawValue: `${step * 4}px` }, [...own, ...Object.entries(TAILWIND_SPACING_SCALE)]);
+  const implied = found.nearestToken !== undefined && !own.some(([name]) => name === found.nearestToken);
+  return { ...found, rawValue: usage.rawValue, spacingClass: true, ...(implied ? { impliedScale: true as const } : {}) };
+}
+
+/** A size or spacing token that adds nothing over a step that was already there. */
+export interface CopiedSizeToken {
+  name: string;
+  value: string;
+  nearest: string;
+}
+
+/**
+ * Size and spacing tokens in `after` but not in `before` that sit within the near-miss distance of a step `before`
+ * already had (its own, or Tailwind's default scale when it declares none). That is a raw value given a name, such as
+ * `--spacing-inv-11: 11px`. Redefining a default step (`--text-sm`) is a real choice and is not reported.
+ */
+export function copiedSizeTokens(before: GroundTruth["tokens"], after: GroundTruth["tokens"]): CopiedSizeToken[] {
+  const { truth } = withTailwindScales({ tokens: before, motion: [], tailwindDefaults: "flag" });
+  const pools: [RegExp, TokenEntry[]][] = [[SPACING_NAME_RE, spacingCandidates(truth.tokens)], [FONT_SIZE_NAME_RE, fontSizeCandidates(truth.tokens)]];
+  return Object.entries(after).flatMap(([name, value]) => {
+    // `--text-sm--line-height` belongs to a step, it is not one.
+    if (name in truth.tokens || name.includes("--", 2) || toPx(value) === null) return [];
+    const pool = pools.find(([re]) => re.test(name))?.[1];
+    if (!pool) return [];
+    const { severity, nearestToken } = diffLength({ file: "", line: 0, kind: "spacing", rawValue: value }, pool);
+    return severity === "unrecognized" || !nearestToken ? [] : [{ name, value, nearest: nearestToken }];
+  });
+}
+
 export function diffUsages(usages: RawUsage[], truth: GroundTruth): Finding[] {
   const { truth: groundTruth, implied } = withTailwindScales(truth);
   const comparableKinds = new Set(
@@ -367,6 +409,7 @@ export function diffUsages(usages: RawUsage[], truth: GroundTruth): Finding[] {
     if (usage.kind === "font-size") return diffLength(usage, fontSizeCandidates(groundTruth.tokens));
     return diffLength(usage, spacingCandidates(groundTruth.tokens));
   });
-  const findings = [...literals, ...refs.filter((f): f is Finding => f !== null)];
+  const classes = usages.map((usage) => (usage.spacingStep === undefined ? null : diffSpacingClass(usage, usage.spacingStep, truth)));
+  const findings = [...literals, ...[...refs, ...classes].filter((f): f is Finding => f !== null)];
   return implied.size === 0 ? findings : findings.map((f) => (f.nearestToken && implied.has(f.nearestToken) ? { ...f, impliedScale: true as const } : f));
 }

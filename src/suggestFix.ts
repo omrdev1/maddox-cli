@@ -35,6 +35,13 @@ export function suggestFix(finding: Finding): string | undefined {
     return finding.rawValue.replace(`-${from}`, `-${to}`);
   }
 
+  // `p-4.5` becomes `p-4`: the class keeps its utility and takes the name of the step.
+  if (finding.spacingClass) {
+    return finding.nearestToken.startsWith("--spacing-")
+      ? finding.rawValue.replace(/[\d.]+$/, finding.nearestToken.slice("--spacing-".length))
+      : undefined;
+  }
+
   switch (finding.kind) {
     case "color":
     case "font-size":

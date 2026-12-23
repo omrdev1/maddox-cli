@@ -321,3 +321,49 @@ test("a theme's own spacing step is still suggested as var(--name)", () => {
   const f = attachSuggestions(judge({ ...BRAND_BLUE, "--spacing-3": "12px", "--spacing-5": "20px" }, "flag"));
   assert.equal(f.find((x) => x.rawValue === "18px")?.suggestion, "length:var(--spacing-5)");
 });
+
+// ---- spacing classes between Tailwind's named steps ------------------------------------------------------------
+
+const classFindings = (tokens: Record<string, string>, source: string, mode?: "ignore" | "flag") =>
+  attachSuggestions(diffUsages(extractFromContent("a.tsx", source), truth(tokens, mode)));
+
+test("flag mode reports a spacing class between the named steps, with the nearest class as the fix", () => {
+  const f = classFindings(BRAND_BLUE, `<div className="p-4.5 md:mt-0.75 gap-x-13 px-4 py-2.5 mb-px -mt-4.5" />`, "flag");
+  assert.deepEqual(f.map((x) => [x.rawValue, x.kind, x.severity, x.suggestion]), [
+    ["p-4.5", "spacing", "near-miss", "p-4"],
+    ["mt-0.75", "spacing", "near-miss", "mt-0.5"],
+    ["gap-x-13", "spacing", "unrecognized", undefined],
+  ]);
+});
+
+test("without flag, spacing classes are not judged (unchanged)", () => {
+  assert.deepEqual(classFindings(BRAND_BLUE, `<div className="p-4.5 gap-13" />`), []);
+  assert.deepEqual(classFindings(BRAND_BLUE, `<div className="p-4.5 gap-13" />`, "ignore"), []);
+});
+
+test("a spacing class is still judged when the theme declares a step of its own, and matches if it equals one", () => {
+  assert.equal(classFindings({ ...BRAND_BLUE, "--spacing-11x": "11px" }, `<i className="p-5.5" />`, "flag")[0]?.severity, "near-miss");
+  assert.equal(classFindings({ ...BRAND_BLUE, "--spacing-card": "18px" }, `<i className="p-4.5" />`, "flag")[0]?.severity, "match");
+});
+
+test("a theme with its own --spacing base is left alone: the numbers mean something else there", () => {
+  assert.deepEqual(classFindings({ ...BRAND_BLUE, "--spacing": "1px" }, `<i className="p-18" />`, "flag"), []);
+});
+
+test("text that only looks like a spacing class is not one", () => {
+  const src = `<a href="/p-123" data-id="map-4.5" className="[--m-4.5:1px] scroll-p-4.5">m-2024 p-4.5.1</a>`;
+  assert.deepEqual(classFindings(BRAND_BLUE, src, "flag"), []);
+});
+
+test("maddox-ignore covers a deliberate in-between class", () => {
+  assert.deepEqual(classFindings(BRAND_BLUE, `<i className="p-4.5" /> // maddox-ignore`, "flag"), []);
+});
+
+test("a file whose only value is an in-between spacing class does not change the default report's file count", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "maddox-step-"));
+  try {
+    writeFileSync(join(dir, "a.tsx"), `export const a = <i className="p-4.5" />;\n`);
+    assert.equal((await audit(dir, truth(BRAND_BLUE))).filesScanned, 0);
+    assert.equal((await audit(dir, truth(BRAND_BLUE, "flag"))).filesScanned, 1);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

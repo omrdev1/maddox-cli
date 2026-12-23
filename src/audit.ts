@@ -21,10 +21,10 @@ export async function audit(
 ): Promise<ScanResult> {
   const usages = await scanSource(rootDir, ignorePatterns);
   const findings = diffUsages(usages, groundTruth);
-  // A palette class only counts as a checked usage when its mode is "flag"; otherwise it must not change
+  // A palette or spacing class only counts as a checked usage when its mode is "flag"; otherwise it must not change
   // which files count as scanned, so the default report stays exactly what it was.
   const scannedFiles = new Set(
-    usages.filter((u) => !u.paletteClass || groundTruth.tailwindDefaults === "flag").map((u) => u.file)
+    usages.filter((u) => (!u.paletteClass && u.spacingStep === undefined) || groundTruth.tailwindDefaults === "flag").map((u) => u.file)
   );
 
   if (stateContract) {

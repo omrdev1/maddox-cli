@@ -58,6 +58,7 @@ test("applyInit skips the Claude hook when maddox-engine is not installed locall
     assert.match(rules, /Do not write raw hex colou?rs/i);
     assert.match(rules, /nearest token/i);
     assert.match(rules, /maddox-ignore/);
+    assert.match(rules, /do not add size or spacing tokens/i); // sizes go to the nearest step, new tokens are for colours
     assert.match(rules, /add a named token/i); // no close token: add one properly, do not stop and do not write a raw value
 
     // Re-running init must skip all 4 files cleanly

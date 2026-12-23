@@ -12,7 +12,9 @@ import { diffUsages } from "./diff.js";
 import { nearestNote } from "./format.js";
 import { loadGroundTruth, loadStateContract } from "./groundTruth.js";
 import { healthScore } from "./healthScore.js";
+import { runGit } from "./hook.js";
 import { LENS_QUEUE_FILE, LensQueueError, editStatus, readQueue, removeEdit } from "./lensQueue.js";
+import { copiedSinceCommit, sizeTokenNote } from "./sizeTokens.js";
 import { attachSuggestions } from "./suggestFix.js";
 import { detectValueKind } from "./valueKind.js";
 import type { Finding, GroundTruth, StateContract } from "./types.js";
@@ -43,7 +45,7 @@ const QUEUE_WRITE_ANNOTATIONS = {
 const SERVER_INSTRUCTIONS = [
   "Maddox Engine verifies source code against this project's local design tokens (colors, font sizes, spacing, motion, and component states).",
   "Use only this project's design tokens for colors, font sizes and spacing. Do not write raw hex colors, pixel sizes or one-off spacing values. Before writing or editing UI styles, call get_design_tokens (or find_token for a specific value) to find the right token.",
-  "If a spec or request gives raw values, map each one to the nearest token and say which you used; if no token is close, add a named token for it to the theme file instead of using the raw value, and say so. Do not add maddox-ignore comments unless the user asked for that exception.",
+  "If a spec or request gives raw values, map each one to the nearest token and say which you used. Sizes and spacing always go to the nearest existing step: do not add size or spacing tokens, or use in-between classes such as p-4.5, unless the user asked for a new step. If no colour token is close (a status colour, say), add a named token for it to the theme file instead of using the raw value, and say so. Do not add maddox-ignore comments unless the user asked for that exception.",
   "After writing or editing styles, call check_code on the changed file (or pass proposed content) and fix any reported drift before finishing.",
   "When a person has queued visual edits from the Maddox Lens overlay, call list_visual_edits, make each change in the source using the named token, then call resolve_visual_edit once the source uses it.",
   "Maddox never writes your source files. All tools run 100% locally with zero network calls, and the only file resolve_visual_edit writes is .maddox/lens-edits.json.",
@@ -473,11 +475,14 @@ export function createMaddoxMcpServer(options: McpServerOptions = {}): Server {
           return `${f.file}:${f.line}  [${f.kind}] ${f.value} -> ${f.severity}${nearestNote(f)}${fix}`;
         });
         if (truncated > 0) textLines.push(`... and ${truncated} more drift findings.`);
-        const text = totalDrift === 0 ? `${result.file}: no drift.` : textLines.join("\n");
+        // A file can be clean only because its raw sizes were given names in the theme, so say so here too.
+        const copied = copiedSinceCommit(prepared.config, runGit);
+        const text = (totalDrift === 0 ? `${result.file}: no drift.` : textLines.join("\n")) + (copied.length ? `\n\n${sizeTokenNote(copied)}` : "");
 
         return {
           content: [{ type: "text", text }],
           structuredContent: {
+            ...(copied.length ? { copiedSizeTokens: copied } : {}),
             status: "checked",
             file: result.file,
             totalDrift,
