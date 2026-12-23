@@ -51,6 +51,8 @@ export interface Finding {
   impliedScale?: true;
   // True when the value is a spacing class between Tailwind's named steps (`p-4.5`): `rawValue` is then the class.
   spacingClass?: true;
+  // The value has a minus in front of it that a token reference cannot follow (`ml-[-3px]`), so it gets no suggestion.
+  negated?: true;
   // What the colour is used for, from the property it sits in. Used to
   // avoid suggesting, say, a text token for a background.
   role?: ColorRole;
@@ -75,4 +77,8 @@ export interface ScanResult {
   // How many Tailwind default colour uses were left out of the findings because tailwindDefaults is
   // "ignore". Only set when it is more than zero.
   tailwindDefaultsIgnored?: number;
+  // Font sizes and spacing values nothing could be said about, and drifting values hidden by ignore comments.
+  // Only set when more than zero, so a clean result can say what it does not cover.
+  sizesUnchecked?: number;
+  hiddenByIgnore?: number;
 }

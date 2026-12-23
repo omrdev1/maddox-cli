@@ -61,6 +61,18 @@ const writeTheme = (dir: string, css: string, insist = false) => {
   ) as { hookSpecificOutput?: { additionalContext: string }; decision?: string; reason?: string } | null;
 };
 
+test("a copied size is recognised whatever the token is called, and other lengths are left alone", () => {
+  const added = { "--plan-space-sm": "7px", "--plan-font-title": "17px", "--plan-button-px": "17px", "--card-padding": "21px" };
+  assert.deepEqual(names(INK, added).map(([n]) => n), Object.keys(added));
+  assert.deepEqual(names(INK, { "--plan-radius": "11px", "--plan-border-width": "1px", "--sidebar-width": "15px", "--header-height": "18px", "--icon": "20px" }), []);
+});
+
+test("a copied size declared in :root, outside @theme, is seen, and ones that were already there are not", () =>
+  project({ tailwindDefaults: "flag" }, (dir) => {
+    const message = writeTheme(dir, THEME + ":root {\n  --plan-space-sm: 7px;\n}\n")?.hookSpecificOutput?.additionalContext ?? "";
+    assert.match(message, /--plan-space-sm \(7px\)/);
+  }));
+
 test("the hook reports a copied size token once per session", () =>
   project({ tailwindDefaults: "flag" }, (dir) => {
     const message = writeTheme(dir, COPIED)?.hookSpecificOutput?.additionalContext ?? "";

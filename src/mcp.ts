@@ -7,9 +7,9 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprot
 import { checkWith, MAX_CHECK_BYTES, prepareCheck, isCheckResult } from "./check.js";
 import { parseColor } from "./color.js";
 import { ConfigError, CONFIG_FILE, findConfig, loadConfig, resolveInside, type MaddoxConfig } from "./config.js";
-import { checkContent } from "./core.js";
+import { checkContent, contentCoverage } from "./core.js";
 import { diffUsages } from "./diff.js";
-import { nearestNote } from "./format.js";
+import { coverageNotes, nearestNote } from "./format.js";
 import { loadGroundTruth, loadStateContract } from "./groundTruth.js";
 import { healthScore } from "./healthScore.js";
 import { runGit } from "./hook.js";
@@ -477,12 +477,14 @@ export function createMaddoxMcpServer(options: McpServerOptions = {}): Server {
         if (truncated > 0) textLines.push(`... and ${truncated} more drift findings.`);
         // A file can be clean only because its raw sizes were given names in the theme, so say so here too.
         const copied = copiedSinceCommit(prepared.config, runGit);
-        const text = (totalDrift === 0 ? `${result.file}: no drift.` : textLines.join("\n")) + (copied.length ? `\n\n${sizeTokenNote(copied)}` : "");
+        const text = (totalDrift === 0 ? `${result.file}: no drift.` : textLines.join("\n")) + ["", ...coverageNotes(result)].join("\n") + (copied.length ? `\n\n${sizeTokenNote(copied)}` : "");
 
         return {
           content: [{ type: "text", text }],
           structuredContent: {
             ...(copied.length ? { copiedSizeTokens: copied } : {}),
+            ...(result.sizesUnchecked ? { sizesUnchecked: result.sizesUnchecked } : {}),
+            ...(result.hiddenByIgnore ? { hiddenByIgnore: result.hiddenByIgnore } : {}),
             status: "checked",
             file: result.file,
             totalDrift,
@@ -519,6 +521,7 @@ export function createMaddoxMcpServer(options: McpServerOptions = {}): Server {
 
         const allFindings: Finding[] = [];
         let filesScanned = 0;
+        const uncovered = { sizesUnchecked: 0, hiddenByIgnore: 0 };
 
         for (const fullPath of candidatePaths) {
           if (Date.now() >= deadlineMs) {
@@ -546,6 +549,9 @@ export function createMaddoxMcpServer(options: McpServerOptions = {}): Server {
           });
           if (!fileFindings) continue;
           filesScanned++;
+          const c = contentCoverage(rel, content, project.groundTruth);
+          uncovered.sizesUnchecked += c.sizesUnchecked ?? 0;
+          uncovered.hiddenByIgnore += c.hiddenByIgnore ?? 0;
           allFindings.push(...fileFindings);
         }
 
@@ -574,6 +580,7 @@ export function createMaddoxMcpServer(options: McpServerOptions = {}): Server {
           summaryLines.push(`${f.file}:${f.line}  [${f.kind}] ${f.value} -> ${f.severity}${nearestNote(f)}${fix}`);
         }
         if (truncatedFindings > 0) summaryLines.push(`... and ${truncatedFindings} more drift findings.`);
+        summaryLines.push(...coverageNotes(uncovered));
 
         return {
           content: [{ type: "text", text: summaryLines.join("\n") }],
@@ -586,6 +593,7 @@ export function createMaddoxMcpServer(options: McpServerOptions = {}): Server {
             counts,
             totalDrift: driftFindings.length,
             truncatedFindings,
+            ...uncovered,
             findings: shown,
           },
         };

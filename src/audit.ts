@@ -1,9 +1,9 @@
 // audit(), auditUrl() and checkContent(): the entry points that turn a project or a live page into findings.
 // Kept in their own file so the CLI and the Maddox dashboard's @maddox/core share one copy.
 import { scanSource, scanFiles, isScannable } from "./scan.js";
-import { extractFromContent } from "./extract.js";
+import { extractFromContent, type RawUsage } from "./extract.js";
 import { crawlUrl } from "./crawl.js";
-import { diffUsages, countIgnoredTailwindDefaults } from "./diff.js";
+import { diffUsages, countHiddenDrift, countIgnoredTailwindDefaults, countUncheckedSizes } from "./diff.js";
 import { checkStates } from "./stateCheck.js";
 import { attachSuggestions } from "./suggestFix.js";
 import type { Finding, GroundTruth, ScanResult, StateContract } from "./types.js";
@@ -11,6 +11,18 @@ import type { Finding, GroundTruth, ScanResult, StateContract } from "./types.js
 // The ignored count is only reported when the mode is "ignore" and something was actually left out.
 function withIgnoredCount(result: ScanResult, ignored: number, groundTruth: GroundTruth): ScanResult {
   return groundTruth.tailwindDefaults === "flag" || ignored === 0 ? result : { ...result, tailwindDefaultsIgnored: ignored };
+}
+
+/** What the findings do not cover. Each count is left out when it is zero. */
+export function coverage(usages: RawUsage[], ignored: RawUsage[], groundTruth: GroundTruth): Pick<ScanResult, "sizesUnchecked" | "hiddenByIgnore"> {
+  const sizesUnchecked = countUncheckedSizes(usages, groundTruth);
+  const hiddenByIgnore = countHiddenDrift(ignored, groundTruth);
+  return { ...(sizesUnchecked ? { sizesUnchecked } : {}), ...(hiddenByIgnore ? { hiddenByIgnore } : {}) };
+}
+
+/** The same, for one file's text. */
+export function contentCoverage(file: string, content: string, groundTruth: GroundTruth) {
+  return coverage(extractFromContent(file, content), extractFromContent(file, content, true), groundTruth);
 }
 
 export async function audit(
@@ -35,7 +47,8 @@ export async function audit(
 
   attachSuggestions(findings);
 
-  return withIgnoredCount({ findings, filesScanned: scannedFiles.size }, countIgnoredTailwindDefaults(usages, groundTruth), groundTruth);
+  const uncovered = coverage(usages, await scanSource(rootDir, ignorePatterns, true), groundTruth);
+  return withIgnoredCount({ findings, filesScanned: scannedFiles.size, ...uncovered }, countIgnoredTailwindDefaults(usages, groundTruth), groundTruth);
 }
 
 /**
@@ -50,7 +63,7 @@ export async function auditUrl(pageUrl: string, groundTruth: GroundTruth): Promi
   const { usages, sourcesScanned } = await crawlUrl(pageUrl);
   const findings = diffUsages(usages, groundTruth);
   attachSuggestions(findings);
-  return withIgnoredCount({ findings, filesScanned: sourcesScanned.length }, countIgnoredTailwindDefaults(usages, groundTruth), groundTruth);
+  return withIgnoredCount({ findings, filesScanned: sourcesScanned.length, ...coverage(usages, [], groundTruth) }, countIgnoredTailwindDefaults(usages, groundTruth), groundTruth);
 }
 
 /**

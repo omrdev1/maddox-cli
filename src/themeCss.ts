@@ -17,7 +17,8 @@ interface CssBlock {
 }
 
 function stripComments(css: string): string {
-  return css.replace(/\/\*[\s\S]*?\*\//g, "");
+  // Strings are matched first, so the `/*` in `@source "../dist/*.js"` does not start a comment.
+  return css.replace(/("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')|\/\*[\s\S]*?\*\//g, (_all, quoted?: string) => quoted ?? "");
 }
 
 function findClosingBrace(css: string, openIndex: number): number {
@@ -133,6 +134,12 @@ export function parseThemeCss(css: string): TokenMap {
   const themeTokens = resolveAll(themeVars);
   if (hasComparableTokens(themeTokens)) return themeTokens;
   return { ...themeTokens, ...resolveAll(rootVars) };
+}
+
+/** Every custom property the file declares in `@theme` or `:root`, unresolved, whether or not it counts as a token. */
+export function declaredProperties(css: string): TokenMap {
+  const blocks = collectBlocks(stripComments(css)).filter(({ prelude }) => /^@theme\b/.test(prelude) || isRootRule(prelude));
+  return Object.assign({}, ...blocks.map(({ body }) => readDeclarations(body)));
 }
 
 /** True when at least one token is a color or a length the diff engine can compare. */

@@ -26,7 +26,7 @@ function parseHex(value: string): Rgb | null {
 
 // "rgb(255 0 0 / 50%)" and "rgba(255, 0, 0, .5)" both split to their numbers.
 function splitArguments(body: string): string[] {
-  return body.split(/[\s,/]+/).filter(Boolean);
+  return body.split(/[\s,/_]+/).filter(Boolean); // `_` is how Tailwind writes a space
 }
 
 function parseNumber(token: string): number {

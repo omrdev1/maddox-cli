@@ -38,6 +38,8 @@ export interface RawUsage {
   // which specific leaf pool to compare against, the same way isNumeric
   // already separates duration/delay/stagger from ease.
   leafHint?: "mass" | "stiffness" | "damping";
+  // The value sits behind a minus inside its brackets (`ml-[-3px]`), where no token reference can replace it.
+  negated?: true;
 }
 
 // A single scanned file's relative path + raw content — produced by
@@ -51,10 +53,10 @@ export interface ScannedFile {
 
 // Not after `&` (HTML entities like `&#8217;`) or a letter/digit. `_` is
 // allowed: Tailwind writes spaces as `_` (`shadow-[0_0_1px_#123]`).
-const HEX_RE = /(?<![&A-Za-z0-9])#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})\b/gi;
+const HEX_RE = /(?<![&A-Za-z0-9])#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})(?![A-Za-z0-9])/gi;
 // Numeric arguments only: `hsl(var(--primary))` and Tailwind's compiled
 // `rgb(0 0 0 / var(--tw-bg-opacity))` are token references, not literals.
-const COLOR_FUNCTION_RE = /(?<![\w-])(?:rgba?|hsla?|oklch)\(\s*[-+.\d][^()]*\)/gi;
+const COLOR_FUNCTION_RE = /(?<![A-Za-z0-9-])(?:rgba?|hsla?|oklch)\(\s*[-+.\d][^()]*\)/gi;
 const FONT_SIZE_RE = /font-size:\s*([\d.]+(?:px|rem|em))/gi;
 const NUMBER = "\\d*\\.?\\d+";
 const LENGTH = `${NUMBER}(?:px|rem|em)`;
@@ -69,14 +71,14 @@ const SPACING_PROPERTY_RE =
 // A length inside a property value; not after `-` (negatives can't take a token), `.`, `#` or a word.
 const VALUE_LENGTH_RE = new RegExp(`(?<![\\w.#-])(${LENGTH})\\b`, "g");
 const TAILWIND_SPACING_RE = new RegExp(
-  `(?<![\\w-])(?:p[xytrblse]?|m[xytrblse]?|gap(?:-[xy])?|space-[xy])-\\[(${LENGTH})\\]`,
+  `(?<![\\w-])-?(?:p[xytrblse]?|m[xytrblse]?|gap(?:-[xy])?|space-[xy])-\\[(-?)(${LENGTH})\\]`,
   "g"
 );
 // Tailwind's named spacing steps, in units of `--spacing` (0.25rem). v4 also accepts anything between them (`p-4.5`, `gap-13`).
 export const TAILWIND_SPACING_STEPS = [0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 16, 20, 24, 28, 32, 36, 40, 44, 48, 52, 56, 60, 64, 72, 80, 96];
 const NAMED_SPACING_STEPS = new Set([0, ...TAILWIND_SPACING_STEPS]);
-// Not after `/` (a URL path such as `/p-123`), and not a negative, like the arbitrary values above.
-const SPACING_CLASS_RE = /(?<![\w/.-])(?:p[xytrblse]?|m[xytrblse]?|gap(?:-[xy])?|space-[xy])-(\d{1,3}(?:\.\d{1,2})?)(?![\w./%-])/g;
+// Not after `/` (a URL path such as `/p-123`). A leading minus is left out of the match, so a fix keeps it.
+const SPACING_CLASS_RE = /(?<![\w/.])(?<![\w/.-]-)(?:p[xytrblse]?|m[xytrblse]?|gap(?:-[xy])?|space-[xy])-(\d{1,3}(?:\.\d{1,2})?)(?![\w./%-])/g;
 const BARE_NUMBER_RE = new RegExp(`^${NUMBER}$`);
 // `[stroke='#fff']` is an attribute selector matching what a library renders
 // (shadcn's chart.tsx targets Recharts this way). Rewriting it to a token
@@ -195,13 +197,22 @@ export function colorRoleAt(content: string, index: number): ColorRole | undefin
   return "text";
 }
 
+// `#1042` and `#482` are valid hex, but in text they are order and issue numbers. A short all-digit value counts as a colour
+// only right after something that takes one (`color:`, `border=`, `bg-[`). Plain greys (`#333`) are always colours.
+const SHORT_DIGITS_RE = /^#(?!(\d)\1+$)\d{3,4}$/;
+const TAKES_COLOR_RE = /(?:(?:colou?r|background|fill|stroke|border|outline|shadow|accent|gradient)[\w-]*["']?\s*[:=(]|-\[)[^;<>{}]*$/i;
+
+function isNumberInText(content: string, index: number, value: string): boolean {
+  return SHORT_DIGITS_RE.test(value) && !TAKES_COLOR_RE.test(linePrefix(content, index).slice(-120));
+}
+
 function collectColors(file: string, content: string, usages: RawUsage[]): void {
   for (const re of [HEX_RE, COLOR_FUNCTION_RE]) {
     re.lastIndex = 0;
     let m: RegExpExecArray | null;
     while ((m = re.exec(content)) !== null) {
       if (parseAlpha(m[0]) === 0) continue; // fully transparent: the `transparent` idiom
-      if (isAttributeSelectorValue(content, m.index, m[0].length)) continue;
+      if (isAttributeSelectorValue(content, m.index, m[0].length) || isNumberInText(content, m.index, m[0])) continue;
       const rawValue = m[0].startsWith("#") ? m[0].toLowerCase() : m[0];
       const role = colorRoleAt(content, m.index);
       usages.push({
@@ -256,9 +267,9 @@ function collectSpacing(file: string, content: string, usages: RawUsage[]): void
   }
   TAILWIND_SPACING_RE.lastIndex = 0;
   while ((m = TAILWIND_SPACING_RE.exec(content)) !== null) {
-    if (isZero(m[1])) continue;
-    const index = m.index + m[0].lastIndexOf(m[1]);
-    usages.push(usageAt(file, content, index, "spacing", m[1], m[1]));
+    if (isZero(m[2])) continue;
+    const index = m.index + m[0].lastIndexOf(m[2]);
+    usages.push({ ...usageAt(file, content, index, "spacing", m[2], m[2]), ...(m[1] ? { negated: true as const } : {}) });
   }
 }
 
@@ -271,7 +282,8 @@ function collectSpacingClasses(file: string, content: string, usages: RawUsage[]
   }
 }
 
-const BLOCK_COMMENT_RE = /\/\*[\s\S]*?\*\//g;
+// Not after a path character: the `/*` in "src/**/*.ts" is a glob.
+const BLOCK_COMMENT_RE = /(?<![\w*.@-])\/\*[\s\S]*?\*\//g;
 const LINE_COMMENT_RE = /(^|[^:'"\\])\/\/[^\n]*/gm;
 const CUSTOM_PROPERTY_DECLARATION_RE = /--[\w-]+\s*:[^;{}\n]*;?/g;
 // A zero or one-millisecond duration is the "disable motion" idiom (reduced
@@ -430,7 +442,8 @@ function collectPaletteClasses(file: string, content: string, usages: RawUsage[]
   }
 }
 
-export function extractFromContent(file: string, rawContent: string): RawUsage[] {
+/** With `ignored`, the usages that ignore comments leave out, instead of the ones that count. */
+export function extractFromContent(file: string, rawContent: string, ignored = false): RawUsage[] {
   const content = maskNonUsage(rawContent);
   const usages: RawUsage[] = [];
 
@@ -469,5 +482,5 @@ export function extractFromContent(file: string, rawContent: string): RawUsage[]
 
   lineIndex = undefined;
   const ignoredLines = findIgnoredLines(rawContent);
-  return usages.filter((usage) => !ignoredLines.has(usage.line));
+  return usages.filter((usage) => ignoredLines.has(usage.line) === ignored);
 }

@@ -13,7 +13,7 @@ import {
   loadGroundTruthWithFigma,
   loadStateContract,
 } from "./core.js";
-import { comparisonText, dashboardRunUrl, summarize, tailwindDefaultsNote, toJson, toMarkdown, toText, type ScanComparison, type ScanSummary } from "./format.js";
+import { comparisonText, coverageNotes, dashboardRunUrl, summarize, tailwindDefaultsNote, toJson, toMarkdown, toText, type ScanComparison, type ScanSummary } from "./format.js";
 import { detectGitContext, type GitContext } from "./gitContext.js";
 import { checkText, runCheck } from "./check.js";
 import { suggestTokens, themeSnippet } from "./suggestTokens.js";
@@ -531,12 +531,13 @@ async function main() {
   if (format === "json") {
     console.log(suggestions ? JSON.stringify({ ...JSON.parse(toJson(summary)), suggestedTokens: suggestions }, null, 2) : toJson(summary));
   } else if (format === "markdown") {
-    console.log(toMarkdown(summary, { dashboardUrl: uploaded?.runUrl, comparison: uploaded?.comparison, tailwindDefaultsIgnored: result.tailwindDefaultsIgnored }));
+    console.log(toMarkdown(summary, { dashboardUrl: uploaded?.runUrl, comparison: uploaded?.comparison, tailwindDefaultsIgnored: result.tailwindDefaultsIgnored, sizesUnchecked: result.sizesUnchecked, hiddenByIgnore: result.hiddenByIgnore }));
   } else {
     console.log(toText(summary));
   }
   // A note, never part of the report itself, so JSON and text output stay exactly as before.
   if (result.tailwindDefaultsIgnored && format !== "markdown") console.error(`\n${tailwindDefaultsNote(result.tailwindDefaultsIgnored)}`);
+  if (format !== "markdown") for (const note of coverageNotes(result)) console.error(`\n${note}`);
   if (suggestions && format !== "json") {
     if (suggestions.tokens.length === 0) {
       console.log("\nNo suggested tokens: no unnamed colour is used often enough.");

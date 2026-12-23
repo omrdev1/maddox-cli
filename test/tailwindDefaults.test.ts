@@ -328,7 +328,7 @@ const classFindings = (tokens: Record<string, string>, source: string, mode?: "i
   attachSuggestions(diffUsages(extractFromContent("a.tsx", source), truth(tokens, mode)));
 
 test("flag mode reports a spacing class between the named steps, with the nearest class as the fix", () => {
-  const f = classFindings(BRAND_BLUE, `<div className="p-4.5 md:mt-0.75 gap-x-13 px-4 py-2.5 mb-px -mt-4.5" />`, "flag");
+  const f = classFindings(BRAND_BLUE, `<div className="p-4.5 md:mt-0.75 gap-x-13 px-4 py-2.5 mb-px -mt-4" />`, "flag");
   assert.deepEqual(f.map((x) => [x.rawValue, x.kind, x.severity, x.suggestion]), [
     ["p-4.5", "spacing", "near-miss", "p-4"],
     ["mt-0.75", "spacing", "near-miss", "mt-0.5"],

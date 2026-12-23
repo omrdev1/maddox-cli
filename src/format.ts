@@ -12,6 +12,15 @@ export function tailwindDefaultsNote(ignored: number): string {
   return `${ignored} Tailwind default colour ${ignored === 1 ? "use" : "uses"} not in your theme ${ignored === 1 ? "was" : "were"} not counted. Set "tailwindDefaults": "flag" in maddox.config.json (or pass --tailwind-defaults flag) to include ${ignored === 1 ? "it" : "them"}.`;
 }
 
+/** What a result does not cover, one sentence each: a "no drift" must not stand for something nobody looked at. */
+export function coverageNotes(r: { sizesUnchecked?: number; hiddenByIgnore?: number }): string[] {
+  const { sizesUnchecked: n = 0, hiddenByIgnore: h = 0 } = r;
+  return [
+    ...(n ? [`${n === 1 ? "1 font size or spacing value was" : `${n} font sizes and spacing values were`} not checked: your theme declares no steps for ${n === 1 ? "it" : "them"}. Set "tailwindDefaults": "flag" in maddox.config.json (or pass --tailwind-defaults flag) to check against Tailwind's own scale.`] : []),
+    ...(h ? [`${h === 1 ? "1 off-system value is hidden by a maddox-ignore comment" : `${h} off-system values are hidden by maddox-ignore comments`}.`] : []),
+  ];
+}
+
 export interface ScanSummary {
   filesScanned: number;
   counts: { match: number; "near-miss": number; unrecognized: number; missing: number };
@@ -81,6 +90,8 @@ export interface MarkdownOptions {
   comparison?: ScanComparison | null;
   // Tailwind default colour uses left out of the findings (tailwindDefaults "ignore").
   tailwindDefaultsIgnored?: number;
+  sizesUnchecked?: number;
+  hiddenByIgnore?: number;
 }
 
 const MAX_ADDED_ROWS = 15;
@@ -157,6 +168,7 @@ export function toMarkdown(summary: ScanSummary, options: MarkdownOptions = {}):
 
   if (options.comparison) lines.push(...comparisonMarkdown(options.comparison));
   if (options.tailwindDefaultsIgnored) lines.push(`_${tailwindDefaultsNote(options.tailwindDefaultsIgnored)}_`, "");
+  for (const note of coverageNotes(options)) lines.push(`_${note}_`, "");
 
   if (nearMisses.length === 0 && others.length === 0) {
     lines.push("No drift found. Every checked value matches the design system.", "");

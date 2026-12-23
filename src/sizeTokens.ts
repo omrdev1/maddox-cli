@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import type { MaddoxConfig } from "./config.js";
 import { copiedSizeTokens, type CopiedSizeToken } from "./diff.js";
-import { parseThemeCss } from "./themeCss.js";
+import { declaredProperties, parseThemeCss } from "./themeCss.js";
 
 /**
  * The size tokens the theme file has gained since the last commit that only copy a raw value. Empty unless
@@ -13,7 +13,10 @@ export function copiedSinceCommit(config: MaddoxConfig, git: (args: string[], cw
   const before = git(["show", `HEAD:./${basename(config.theme)}`], dirname(config.theme));
   if (before === null) return [];
   const after = readFileSync(config.theme, "utf8");
-  return after === before ? [] : copiedSizeTokens(parseThemeCss(before), parseThemeCss(after));
+  if (after === before) return [];
+  const had = declaredProperties(before);
+  const added = Object.fromEntries(Object.entries(declaredProperties(after)).filter(([name]) => !(name in had)));
+  return copiedSizeTokens(parseThemeCss(before), added);
 }
 
 const MAX_NAMED = 8;

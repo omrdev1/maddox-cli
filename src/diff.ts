@@ -41,6 +41,7 @@ function colorDistance(a: Rgb, b: Rgb): number {
 // rgba(255,255,255,0.06), however close the RGB channels are. The other way
 // round is fine: a tint of a token colour is that token at lower opacity.
 const ALPHA_TOLERANCE = 0.02;
+const ROUNDING_DISTANCE = Math.sqrt(3);
 
 function diffColor(usage: LiteralUsage, tokens: GroundTruth["tokens"]): Finding {
   const usageRgb = parseColor(usage.rawValue);
@@ -51,23 +52,27 @@ function diffColor(usage: LiteralUsage, tokens: GroundTruth["tokens"]): Finding 
 
   // Nearest overall, and nearest whose name fits the colour's role (a
   // background shouldn't be pointed at a text token).
-  let nearest: { name: string; distance: number } | undefined;
-  let nearestFitting: { name: string; distance: number } | undefined;
+  type Near = { name: string; distance: number; converted: boolean };
+  let nearest: Near | undefined;
+  let nearestFitting: Near | undefined;
+  const isExact = (color: string) => /^(?:#|rgb)/i.test(color.trim()); // hex and rgb() name whole channel steps
   for (const [name, value] of Object.entries(tokens)) {
     const tokenRgb = parseColor(value);
     // An opaque colour never points at a more transparent token.
     if (!tokenRgb || parseAlpha(value) < usageAlpha - ALPHA_TOLERANCE) continue;
     const distance = colorDistance(usageRgb, tokenRgb);
-    if (!nearest || distance < nearest.distance) nearest = { name, distance };
+    const converted = !isExact(usage.rawValue) || !isExact(value);
+    if (!nearest || distance < nearest.distance) nearest = { name, distance, converted };
     if (!roleConflicts(usage.role, name) && (!nearestFitting || distance < nearestFitting.distance)) {
-      nearestFitting = { name, distance };
+      nearestFitting = { name, distance, converted };
     }
   }
   if (!nearest) return { ...usage, severity: "unrecognized" };
 
   const best = nearestFitting && nearestFitting.distance <= NEAR_MISS_RGB_THRESHOLD ? nearestFitting : nearest;
   // A tint of a token colour (the token at lower opacity) is on-system.
-  if (best.distance === 0) return { ...usage, severity: "match", nearestToken: best.name };
+  // For hsl() and oklch() one step per channel is rounding. Between hex and rgb() values it is a different colour.
+  if (best.distance <= (best.converted ? ROUNDING_DISTANCE : 0)) return { ...usage, severity: "match", nearestToken: best.name };
   if (best.distance <= NEAR_MISS_RGB_THRESHOLD) return { ...usage, severity: "near-miss", nearestToken: best.name };
   return unrecognized(usage, best.name, best.distance, NEAREST_HINT_RGB_THRESHOLD);
 }
@@ -282,6 +287,18 @@ export function countIgnoredTailwindDefaults(usages: RawUsage[], groundTruth: Gr
   return usages.filter((usage) => usage.tokenRef && isTailwindDefaultColour(usage.tokenRef, groundTruth)).length;
 }
 
+/** How many font sizes and spacing values a scan could not judge, because the theme declares no steps for them and `flag` is off. */
+export function countUncheckedSizes(usages: RawUsage[], groundTruth: GroundTruth): number {
+  if (groundTruth.tailwindDefaults === "flag") return 0;
+  const checked = { "font-size": hasTokensFor("font-size", groundTruth), spacing: hasTokensFor("spacing", groundTruth) };
+  return usages.filter((u) => u.spacingStep !== undefined || ((u.kind === "font-size" || u.kind === "spacing") && !checked[u.kind])).length;
+}
+
+/** How many drifting values ignore comments keep out of the findings. `ignored` comes from extractFromContent. */
+export function countHiddenDrift(ignored: RawUsage[], groundTruth: GroundTruth): number {
+  return diffUsages(ignored, groundTruth).filter((f) => f.kind !== "motion" && f.severity !== "match").length;
+}
+
 // Tailwind's greys. Every other palette name says the colour is meant to have a hue.
 const NEUTRAL_PALETTES = new Set(["slate", "gray", "zinc", "neutral", "stone", "mauve", "olive", "mist", "taupe", "white", "black"]);
 // Channels closer together than this read as grey; hues further apart than this are different colours.
@@ -372,6 +389,10 @@ function diffSpacingClass(usage: RawUsage, step: number, groundTruth: GroundTrut
   return { ...found, rawValue: usage.rawValue, spacingClass: true, ...(implied ? { impliedScale: true as const } : {}) };
 }
 
+// A new token can be called anything (`--plan-space-sm`, `--card-px`), so any word that says spacing or type counts.
+const NEW_SPACING_RE = /(?:^|[-_])(?:spac(?:e|ing)|gap|pad|padding|margin|[pm][xytrbl])(?:[-_]|$)/i;
+const NEW_FONT_SIZE_RE = /(?:^|[-_])(?:text|font(?:[-_]?sizes?)?)(?:[-_]|$)/i;
+
 /** A size or spacing token that adds nothing over a step that was already there. */
 export interface CopiedSizeToken {
   name: string;
@@ -386,7 +407,7 @@ export interface CopiedSizeToken {
  */
 export function copiedSizeTokens(before: GroundTruth["tokens"], after: GroundTruth["tokens"]): CopiedSizeToken[] {
   const { truth } = withTailwindScales({ tokens: before, motion: [], tailwindDefaults: "flag" });
-  const pools: [RegExp, TokenEntry[]][] = [[SPACING_NAME_RE, spacingCandidates(truth.tokens)], [FONT_SIZE_NAME_RE, fontSizeCandidates(truth.tokens)]];
+  const pools: [RegExp, TokenEntry[]][] = [[NEW_SPACING_RE, spacingCandidates(truth.tokens)], [NEW_FONT_SIZE_RE, fontSizeCandidates(truth.tokens)]];
   return Object.entries(after).flatMap(([name, value]) => {
     // `--text-sm--line-height` belongs to a step, it is not one.
     if (name in truth.tokens || name.includes("--", 2) || toPx(value) === null) return [];

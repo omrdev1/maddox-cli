@@ -83,10 +83,10 @@ function readScannedFiles(rootDir: string, extraIgnorePatterns: string[] = []): 
  * color/font-size/motion literals with file:line. Source-level scan, not
  * a live-fetched-HTML scan.
  */
-export async function scanSource(rootDir: string, extraIgnorePatterns: string[] = []): Promise<RawUsage[]> {
+export async function scanSource(rootDir: string, extraIgnorePatterns: string[] = [], ignored = false): Promise<RawUsage[]> {
   const usages: RawUsage[] = [];
   for (const { file, content } of readScannedFiles(rootDir, extraIgnorePatterns)) {
-    usages.push(...extractFromContent(file, content));
+    usages.push(...extractFromContent(file, content, ignored));
   }
   return usages;
 }

@@ -38,7 +38,7 @@ export interface InitOptions {
   claudeSettings?: "local" | "shared" | "skip";
   mcp?: boolean;
   rules?: "claude" | "agents" | "cursor" | "skip";
-  /** Writes `"tailwindDefaults": "flag"` into a new config. Off unless asked for. */
+  /** Strict checking (`"tailwindDefaults"`) in a new config. "flag" for a Tailwind v4 theme unless this says otherwise. */
   tailwindDefaults?: "flag" | "ignore";
   /** Offers the git pre-commit hook. On unless `false` (`--no-pre-commit`). */
   preCommit?: boolean;
@@ -59,8 +59,8 @@ export interface InitResult {
   source: string;
   dryRun: boolean;
   actions: PlannedAction[];
-  /** True when the Tailwind default colour check could be turned on here but was not. */
-  suggestTailwindDefaults?: boolean;
+  /** True when strict checking was turned on without being asked for, so the output says so. */
+  strictByDefault?: boolean;
 }
 
 function findCssWithTokens(root: string): string | null {
@@ -136,21 +136,13 @@ function hasLocalBinary(root: string): boolean {
   }
 }
 
-/** The check reads Tailwind v4's palette, so it is only worth offering for a theme with an `@theme` block. */
+/** The check reads Tailwind v4's palette, so it is only turned on for a theme with an `@theme` block. */
 function isTailwindTheme(root: string, themeRel: string): boolean {
   try {
     return /@theme\b/.test(readFileSync(join(root, themeRel), "utf8"));
   } catch {
     return false;
   }
-}
-
-const TAILWIND_QUESTION =
-  "Also report Tailwind's own colours (like bg-red-500) that your theme doesn't define? (y/N) ";
-
-export async function askTailwindDefaults(ask: (question: string) => Promise<string>): Promise<"flag" | undefined> {
-  const answer = (await ask(TAILWIND_QUESTION)).trim().toLowerCase();
-  return answer === "y" || answer === "yes" ? "flag" : undefined;
 }
 
 function planConfigFile(root: string, themeRel: string, sourceRel: string, tailwindDefaults?: "flag" | "ignore"): PlannedAction {
@@ -168,7 +160,7 @@ function planConfigFile(root: string, themeRel: string, sourceRel: string, tailw
         project: basename(root),
         theme: themeRel,
         source: sourceRel,
-        ...(tailwindDefaults === "flag" ? { tailwindDefaults } : {}),
+        ...(tailwindDefaults ? { tailwindDefaults } : {}),
       },
       null,
       2
@@ -385,10 +377,10 @@ export function planInit(options: InitOptions): InitResult {
   }
 
   const localBin = hasLocalBinary(root);
-  const config = planConfigFile(root, theme, source, options.tailwindDefaults);
+  const strict = options.tailwindDefaults === undefined && isTailwindTheme(root, theme);
+  const config = planConfigFile(root, theme, source, strict ? "flag" : options.tailwindDefaults);
   actions.push(config);
-  const suggestTailwindDefaults =
-    config.kind === "create" && options.tailwindDefaults === undefined && isTailwindTheme(root, theme);
+  const strictByDefault = strict && config.kind === "create";
 
   const claudeMode = options.claudeSettings ?? "local";
   if (claudeMode !== "skip") {
@@ -409,7 +401,7 @@ export function planInit(options: InitOptions): InitResult {
     if (preCommit) actions.push(preCommit);
   }
 
-  return { root, theme, source, dryRun: Boolean(options.dryRun), actions, suggestTailwindDefaults };
+  return { root, theme, source, dryRun: Boolean(options.dryRun), actions, strictByDefault };
 }
 
 export function applyInit(result: InitResult): void {
@@ -436,10 +428,10 @@ export function formatInitPlan(result: InitResult): string {
     const tag = a.kind === "create" ? "[create]" : a.kind === "update" ? "[update]" : "[skip]  ";
     lines.push(`  ${tag} ${a.file} — ${a.summary}`);
   }
-  if (result.suggestTailwindDefaults) {
+  if (result.strictByDefault) {
     lines.push(
-      `Tip: Maddox can also report Tailwind's own colours (like bg-red-500) that your theme doesn't define, and font sizes and spacing that are off Tailwind's default scales (like px-[18px]). ` +
-        `Add "tailwindDefaults": "flag" to ${CONFIG_FILE}.`
+      `Strict checking is on: Tailwind's own colours (like bg-red-500) that your theme doesn't define, and sizes off Tailwind's scale (like px-[18px]), are reported as drift. ` +
+        `If you use those on purpose, set "tailwindDefaults": "ignore" in ${CONFIG_FILE}.`
     );
   }
   return lines.join("\n");
@@ -454,15 +446,9 @@ export async function runInitInteractive(options: InitOptions): Promise<InitResu
 
   const rl = createInterface({ input, output });
   try {
-    let plan = result;
-    if (result.suggestTailwindDefaults) {
-      // "ignore" records that the question was answered, so the tip is not repeated after a "no".
-      const choice = (await askTailwindDefaults((q) => rl.question(q))) ?? "ignore";
-      plan = planInit({ ...options, tailwindDefaults: choice });
-    }
-    output.write(`${formatInitPlan(plan)}\n\n`);
+    output.write(`${formatInitPlan(result)}\n\n`);
     const kept: PlannedAction[] = [];
-    for (const action of plan.actions) {
+    for (const action of result.actions) {
       if (action.kind === "skip") {
         kept.push(action);
         continue;
@@ -474,7 +460,7 @@ export async function runInitInteractive(options: InitOptions): Promise<InitResu
         kept.push({ file: action.file, kind: "skip", summary: "skipped by user" });
       }
     }
-    const finalResult: InitResult = { ...plan, actions: kept };
+    const finalResult: InitResult = { ...result, actions: kept };
     applyInit(finalResult);
     return finalResult;
   } finally {

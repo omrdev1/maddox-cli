@@ -8,11 +8,22 @@ To see it work before installing anything, [try the Lens playground](https://www
 
 ## What it checks
 
-- **Colors** — every hex literal in your source (or a live page's rendered HTML/CSS), matched against your `@theme` tokens by exact value, then by RGB distance for near-misses.
+- **Colors** — hex, `rgb()`, `hsl()` and `oklch()` values in your source (or a live page's rendered HTML/CSS), matched against your `@theme` tokens by exact value, then by RGB distance for near-misses. With [strict checking](#tailwind-default-colours), also Tailwind's own colours that your theme doesn't define.
+- **Font sizes and spacing** — font size, padding, margin and gap, matched against the steps your theme declares. If it declares none, they are only checked with strict checking, against Tailwind's scale, and the report tells you when they were skipped.
 - **Motion** — durations and easings used in code, checked against your real motion tokens (duration against duration, ease against ease — never cross-compared). Source-scan only; see `--url` below.
 - **Component states** — an explicit contract you write yourself (a JSON file naming which states each kind of component must cover: `disabled`, `loading`, `error`, and so on). Confirms the state is referenced in the file; it doesn't verify it renders correctly — that's a static source check, not a visual one. Source-scan only.
 
-This is a source-code and rendered-output scanner, not a pixel/DOM visual-regression tool. It checks the values a page actually ships against the tokens that are supposed to govern them, so it catches drift that renders identically to a real token (and so produces zero visual diff) but was never written as one.
+This is a source-code and rendered-output scanner, not a pixel/DOM visual-regression tool. It checks the values in your code against the tokens that are supposed to govern them, so it catches a colour that is one shade off, which looks the same in a screenshot.
+
+**What it does not check:**
+
+- Whether a token is the right one. A success badge turned grey with a real grey token is clean to Maddox.
+- A raw value that equals a token exactly. It counts as a match, even though the token's name was not used.
+- Radius, width, height and shadow sizes, percentages, viewport units and `calc()`.
+- Files other than `.ts`, `.tsx`, `.js`, `.jsx` and `.css`, so not Vue or Svelte components, and the palette in a Tailwind v3 `tailwind.config.js`.
+- Classes built at runtime (`bg-${color}-500`).
+
+It also does not write better code for you. The rules `maddox init` adds tell your coding agent what to do; Maddox shows whether it did.
 
 ## On real projects
 
@@ -55,7 +66,7 @@ Options:
 
 ### Project config
 
-Put a `maddox.config.json` at your project root and run `npx maddox-engine` with no paths. Command-line flags still override it.
+Put a `maddox.config.json` at your project root and run `npx maddox-engine` with no paths. Command-line flags still override it. If you pass paths, the config is not read, so pass `--tailwind-defaults flag` as well if you use strict checking.
 
 ```json
 {
@@ -144,7 +155,7 @@ npx maddox-engine init --dry-run      # preview exact changes first
 npx maddox-engine init                # interactive setup (never overwrites existing entries)
 ```
 
-On a Tailwind v4 project it also asks whether to report [Tailwind default colours](#tailwind-default-colours) your theme doesn't define (off unless you say yes; `--tailwind-defaults flag` sets it without asking).
+On a new Tailwind v4 project it turns on strict checking (`"tailwindDefaults": "flag"`), which also reports [Tailwind default colours](#tailwind-default-colours) your theme doesn't define and sizes off Tailwind's scale. The agent hook then reports new ones and the pre-commit hook blocks them. Pass `--tailwind-defaults ignore`, or change the config, if you use those on purpose. A config you already have is never changed.
 
 **Refreshing the rules.** `init` never rewrites a Maddox block that already exists in your `CLAUDE.md`, `AGENTS.md` or Cursor rule, so a project set up with an older release keeps the older wording. To pick up the current wording, delete the block that starts at `<!-- maddox-rules -->` and run `npx maddox-engine init` again.
 
@@ -236,7 +247,7 @@ const brand = "#123456"; // maddox-ignore
 
 Tailwind ships a palette of its own (`red-500`, `zinc-700`, `white`). If your design system defines its own colours, a class such as `bg-red-500` or `text-white` quietly steps outside it, and by default Maddox does not report that: many projects use Tailwind's palette on purpose, and counting it would change their score.
 
-Turn it on with `"tailwindDefaults": "flag"` in `maddox.config.json`, `--tailwind-defaults flag`, or the Action's `tailwind-defaults: flag`. Then, for every colour utility (`bg-`, `text-`, `border-`, `ring-`, `fill-`, `stroke-`, gradient stops and the rest, with any variants and opacity, in source and `@apply`) and every compiled `var(--color-red-500)` on a scanned page:
+`maddox init` turns it on for new Tailwind v4 projects. To turn it on yourself, use `"tailwindDefaults": "flag"` in `maddox.config.json`, `--tailwind-defaults flag`, or the Action's `tailwind-defaults: flag`. Then, for every colour utility (`bg-`, `text-`, `border-`, `ring-`, `fill-`, `stroke-`, gradient stops and the rest, with any variants and opacity, in source and `@apply`) and every compiled `var(--color-red-500)` on a scanned page:
 
 - If your theme defines that name, it is a **match**, whatever value you gave it. `bg-gray-950` is on system when your theme defines `--color-gray-950`, even though Tailwind has its own `gray-950`.
 - If it does not, it is reported with `origin: "tailwind-default"`: **near-miss** when one of your colours is close (with a suggested class that keeps variants and opacity, e.g. `hover:bg-red-500/70` to `hover:bg-danger/70`), otherwise **unrecognized**. It is never a match, even if one of your tokens has the same value: the class still names a Tailwind default. Naming the colour in your `@theme` block, or switching to your own token, resolves it.
@@ -248,7 +259,9 @@ With the default `ignore`, nothing about your report changes, and Maddox prints 
 
 Limits: this reads the palette from Tailwind v4's default theme and your `@theme` CSS. A Tailwind v3 `tailwind.config.js` palette is not read, so use `ignore` there. A theme with no colour token that has a literal value gives Maddox nothing to compare with, so nothing is reported. Classes built at runtime (`bg-${color}-500`) cannot be seen. Mark a deliberate use with `maddox-ignore`, as for any value.
 
-**New size tokens that only copy a raw value.** Handed a spec with raw sizes, an agent can get a clean check by adding `--spacing-card-11: 11px` to the theme and using that. With `flag`, the Claude Code hook and the `check_code` tool say when the theme file has gained a size or spacing token since the last commit that sits within 2px of a step you already had, and name that step. It is a note, not a finding: it does not change your score or fail a build. With `--insist` the hook blocks once so the agent deals with it. New colours, and sizes with no close step, are not reported.
+**What a clean result does not cover.** With `ignore`, a theme without type or spacing steps gives Maddox nothing to judge sizes against. The report, `check`, `check_code` and the pull request comment say how many font sizes and spacing values were not checked. They also say how many off-system values `maddox-ignore` comments hide, and the pre-commit hook names the ones a commit adds, without blocking it.
+
+**New size tokens that only copy a raw value.** Handed a spec with raw sizes, an agent can get a clean check by adding `--spacing-card-11: 11px` to the theme and using that. With `flag`, the Claude Code hook and the `check_code` tool say when the theme file has gained a size or spacing token since the last commit that sits within 2px of a step you already had, and name that step. Any name that says spacing or type counts (`--card-padding`, `--plan-font-title`), in `@theme` or `:root`. It is a note, not a finding: it does not change your score or fail a build. With `--insist` the hook blocks once so the agent deals with it. New colours, and sizes with no close step, are not reported.
 
 ### Maddox Cloud (optional)
 
@@ -425,6 +438,7 @@ jobs:
         with:
           target-dir: src
           theme-css: src/app/globals.css
+          tailwind-defaults: flag # strict checking; the Action does not read maddox.config.json
           github-token: ${{ secrets.GITHUB_TOKEN }}
           fail-below: "80"
 ```

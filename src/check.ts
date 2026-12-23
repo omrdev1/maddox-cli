@@ -1,7 +1,7 @@
 import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
-import { checkContent } from "./core.js";
-import { nearestNote } from "./format.js";
+import { checkContent, contentCoverage } from "./core.js";
+import { coverageNotes, nearestNote } from "./format.js";
 import { loadGroundTruth, loadStateContract } from "./groundTruth.js";
 import { ConfigError, CONFIG_FILE, findConfig, loadConfig, resolveInside, type MaddoxConfig } from "./config.js";
 import type { Finding, GroundTruth, StateContract } from "./types.js";
@@ -10,7 +10,7 @@ import type { Finding, GroundTruth, StateContract } from "./types.js";
 export const MAX_CHECK_BYTES = 1_000_000;
 
 export type CheckResult =
-  | { status: "checked"; file: string; findings: Finding[] } // drift only, no matches
+  | { status: "checked"; file: string; findings: Finding[]; sizesUnchecked?: number; hiddenByIgnore?: number } // drift only, no matches
   | { status: "skipped"; file: string; reason: string }
   | { status: "error"; message: string };
 
@@ -79,7 +79,7 @@ export function checkWith(ctx: CheckContext, content?: string): CheckResult {
       ignorePatterns: config.exclude,
     });
     if (!findings) return { status: "skipped", file: rel, reason: "not a file Maddox scans (extension, test or story file, or ignored)" };
-    return { status: "checked", file: rel, findings: findings.filter((f) => f.severity !== "match") };
+    return { status: "checked", file: rel, findings: findings.filter((f) => f.severity !== "match"), ...contentCoverage(rel, content, ctx.tokens.groundTruth) };
   } catch (err) {
     return errorResult(ctx.file, err);
   }
@@ -103,11 +103,13 @@ export function runCheck(input: { file: string; content?: string; cwd: string })
 export function checkText(result: CheckResult): string {
   if (result.status === "error") return result.message;
   if (result.status === "skipped") return `${result.file}: skipped (${result.reason}).`;
-  if (result.findings.length === 0) return `${result.file}: no drift.`;
+  const notes = coverageNotes(result);
+  if (result.findings.length === 0) return [`${result.file}: no drift.`, ...notes].join("\n");
   return result.findings
     .map((f) => {
       const fix = f.suggestion ? `  fix: ${f.suggestion}` : "";
       return `${result.file}:${f.line}  [${f.kind}] ${f.rawValue} → ${f.severity}${nearestNote(f)}${fix}`;
     })
+    .concat(notes)
     .join("\n");
 }
