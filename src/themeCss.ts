@@ -135,6 +135,12 @@ export function parseThemeCss(css: string): TokenMap {
   return { ...themeTokens, ...resolveAll(rootVars) };
 }
 
+/** Every custom property the file declares in `@theme` or `:root`, unresolved, whether or not it counts as a token. */
+export function declaredProperties(css: string): TokenMap {
+  const blocks = collectBlocks(stripComments(css)).filter(({ prelude }) => /^@theme\b/.test(prelude) || isRootRule(prelude));
+  return Object.assign({}, ...blocks.map(({ body }) => readDeclarations(body)));
+}
+
 /** True when at least one token is a color or a length the diff engine can compare. */
 export function hasComparableTokens(tokens: TokenMap): boolean {
   return Object.values(tokens).some((value) => parseColor(value) !== null || LENGTH_RE.test(value.trim()));

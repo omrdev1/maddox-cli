@@ -282,6 +282,18 @@ export function countIgnoredTailwindDefaults(usages: RawUsage[], groundTruth: Gr
   return usages.filter((usage) => usage.tokenRef && isTailwindDefaultColour(usage.tokenRef, groundTruth)).length;
 }
 
+/** How many font sizes and spacing values a scan could not judge, because the theme declares no steps for them and `flag` is off. */
+export function countUncheckedSizes(usages: RawUsage[], groundTruth: GroundTruth): number {
+  if (groundTruth.tailwindDefaults === "flag") return 0;
+  const checked = { "font-size": hasTokensFor("font-size", groundTruth), spacing: hasTokensFor("spacing", groundTruth) };
+  return usages.filter((u) => u.spacingStep !== undefined || ((u.kind === "font-size" || u.kind === "spacing") && !checked[u.kind])).length;
+}
+
+/** How many drifting values ignore comments keep out of the findings. `ignored` comes from extractFromContent. */
+export function countHiddenDrift(ignored: RawUsage[], groundTruth: GroundTruth): number {
+  return diffUsages(ignored, groundTruth).filter((f) => f.kind !== "motion" && f.severity !== "match").length;
+}
+
 // Tailwind's greys. Every other palette name says the colour is meant to have a hue.
 const NEUTRAL_PALETTES = new Set(["slate", "gray", "zinc", "neutral", "stone", "mauve", "olive", "mist", "taupe", "white", "black"]);
 // Channels closer together than this read as grey; hues further apart than this are different colours.
@@ -372,6 +384,10 @@ function diffSpacingClass(usage: RawUsage, step: number, groundTruth: GroundTrut
   return { ...found, rawValue: usage.rawValue, spacingClass: true, ...(implied ? { impliedScale: true as const } : {}) };
 }
 
+// A new token can be called anything (`--plan-space-sm`, `--card-px`), so any word that says spacing or type counts.
+const NEW_SPACING_RE = /(?:^|[-_])(?:spac(?:e|ing)|gap|pad|padding|margin|[pm][xytrbl])(?:[-_]|$)/i;
+const NEW_FONT_SIZE_RE = /(?:^|[-_])(?:text|font(?:[-_]?sizes?)?)(?:[-_]|$)/i;
+
 /** A size or spacing token that adds nothing over a step that was already there. */
 export interface CopiedSizeToken {
   name: string;
@@ -386,7 +402,7 @@ export interface CopiedSizeToken {
  */
 export function copiedSizeTokens(before: GroundTruth["tokens"], after: GroundTruth["tokens"]): CopiedSizeToken[] {
   const { truth } = withTailwindScales({ tokens: before, motion: [], tailwindDefaults: "flag" });
-  const pools: [RegExp, TokenEntry[]][] = [[SPACING_NAME_RE, spacingCandidates(truth.tokens)], [FONT_SIZE_NAME_RE, fontSizeCandidates(truth.tokens)]];
+  const pools: [RegExp, TokenEntry[]][] = [[NEW_SPACING_RE, spacingCandidates(truth.tokens)], [NEW_FONT_SIZE_RE, fontSizeCandidates(truth.tokens)]];
   return Object.entries(after).flatMap(([name, value]) => {
     // `--text-sm--line-height` belongs to a step, it is not one.
     if (name in truth.tokens || name.includes("--", 2) || toPx(value) === null) return [];

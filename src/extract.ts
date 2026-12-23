@@ -195,13 +195,22 @@ export function colorRoleAt(content: string, index: number): ColorRole | undefin
   return "text";
 }
 
+// `#1042` and `#482` are valid hex, but in text they are order and issue numbers. A short all-digit value counts as a colour
+// only right after something that takes one (`color:`, `border=`, `bg-[`). Plain greys (`#333`) are always colours.
+const SHORT_DIGITS_RE = /^#(?!(\d)\1+$)\d{3,4}$/;
+const TAKES_COLOR_RE = /(?:(?:colou?r|background|fill|stroke|border|outline|shadow|accent|gradient)[\w-]*["']?\s*[:=(]|-\[)[^;<>{}]*$/i;
+
+function isNumberInText(content: string, index: number, value: string): boolean {
+  return SHORT_DIGITS_RE.test(value) && !TAKES_COLOR_RE.test(linePrefix(content, index).slice(-120));
+}
+
 function collectColors(file: string, content: string, usages: RawUsage[]): void {
   for (const re of [HEX_RE, COLOR_FUNCTION_RE]) {
     re.lastIndex = 0;
     let m: RegExpExecArray | null;
     while ((m = re.exec(content)) !== null) {
       if (parseAlpha(m[0]) === 0) continue; // fully transparent: the `transparent` idiom
-      if (isAttributeSelectorValue(content, m.index, m[0].length)) continue;
+      if (isAttributeSelectorValue(content, m.index, m[0].length) || isNumberInText(content, m.index, m[0])) continue;
       const rawValue = m[0].startsWith("#") ? m[0].toLowerCase() : m[0];
       const role = colorRoleAt(content, m.index);
       usages.push({
@@ -430,7 +439,8 @@ function collectPaletteClasses(file: string, content: string, usages: RawUsage[]
   }
 }
 
-export function extractFromContent(file: string, rawContent: string): RawUsage[] {
+/** With `ignored`, the usages that ignore comments leave out, instead of the ones that count. */
+export function extractFromContent(file: string, rawContent: string, ignored = false): RawUsage[] {
   const content = maskNonUsage(rawContent);
   const usages: RawUsage[] = [];
 
@@ -469,5 +479,5 @@ export function extractFromContent(file: string, rawContent: string): RawUsage[]
 
   lineIndex = undefined;
   const ignoredLines = findIgnoredLines(rawContent);
-  return usages.filter((usage) => !ignoredLines.has(usage.line));
+  return usages.filter((usage) => ignoredLines.has(usage.line) === ignored);
 }

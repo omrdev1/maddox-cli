@@ -75,4 +75,8 @@ export interface ScanResult {
   // How many Tailwind default colour uses were left out of the findings because tailwindDefaults is
   // "ignore". Only set when it is more than zero.
   tailwindDefaultsIgnored?: number;
+  // Font sizes and spacing values nothing could be said about, and drifting values hidden by ignore comments.
+  // Only set when more than zero, so a clean result can say what it does not cover.
+  sizesUnchecked?: number;
+  hiddenByIgnore?: number;
 }

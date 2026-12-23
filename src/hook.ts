@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { nearestNote } from "./format.js";
+import { coverageNotes, nearestNote } from "./format.js";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -369,6 +369,7 @@ export function preCommit(options: PreCommitOptions): PreCommitResult {
 
   const blocking: string[] = [];
   const warnings: string[] = [];
+  const hidden: string[] = [];
   let count = 0;
   for (const name of staged) {
     const abs = join(top, name);
@@ -386,10 +387,15 @@ export function preCommit(options: PreCommitOptions): PreCommitResult {
       continue;
     }
     const after = driftOnly(afterResult);
+    const headText = options.all ? null : git(["show", `HEAD:${name}`], top);
+    // An ignore comment is accepted, but what this commit newly hides is said out loud.
+    const hiddenNow = afterResult.status === "checked" ? (afterResult.hiddenByIgnore ?? 0) : 0;
+    const before = hiddenNow > 0 && headText !== null ? checkWith(ctx, headText) : null;
+    const newlyHidden = hiddenNow - (before?.status === "checked" ? (before.hiddenByIgnore ?? 0) : 0);
+    if (newlyHidden > 0) hidden.push(...coverageNotes({ hiddenByIgnore: newlyHidden }).map((note) => `  ${name}: ${note}`));
     if (after.length === 0) continue;
     let findings = after;
     if (!options.all) {
-      const headText = git(["show", `HEAD:${name}`], top);
       if (headText !== null) findings = newDrift(driftOnly(checkWith(ctx, headText)), after);
     }
     const file = afterResult.status === "checked" ? afterResult.file : name;
@@ -399,6 +405,7 @@ export function preCommit(options: PreCommitOptions): PreCommitResult {
 
   const parts: string[] = [];
   if (warnings.length) parts.push("Maddox could not check some staged files (not blocking):", ...warnings);
+  if (hidden.length) parts.push("Maddox: this commit adds ignore comments (not blocking):", ...hidden);
   if (count > 0) {
     parts.push(
       `Maddox: this commit adds ${count} hardcoded value${count === 1 ? "" : "s"} that ${count === 1 ? "is" : "are"} not one of the project's tokens:`,
