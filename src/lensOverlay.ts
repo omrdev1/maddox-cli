@@ -1,6 +1,6 @@
 /**
  * The Lens overlay: a self-contained script (no dependencies, shadow DOM) that the local Lens server hands to your own dev
- * site. Pick an element, see its colour, size and spacing against your tokens, snap an off-token value to the nearest
+ * site. Pick an element, see its colour, size, spacing and radius against your tokens, snap an off-token value to the nearest
  * token or pin a note. Every edit goes to the local server, which queues it in .maddox/lens-edits.json for your agent.
  * It never changes your page's styles or your source files.
  */
@@ -16,7 +16,7 @@ export function overlayScript(serverUrl: string, token: string): string {
     { css: "font-size", label: "Font size", kind: "font-size" },
     { css: "padding-top", label: "Padding top", kind: "spacing" },
     { css: "padding-left", label: "Padding left", kind: "spacing" },
-    { css: "border-radius", label: "Radius", kind: "spacing" }
+    { css: "border-radius", label: "Radius", kind: "radius" }
   ];
 
   function api(method, path, body) {

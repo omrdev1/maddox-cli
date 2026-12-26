@@ -2,7 +2,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { dirname } from "node:path";
 import { ConfigError, findConfig, loadConfig, resolveInside } from "./config.js";
-import { diffUsages } from "./diff.js";
+import { diffRadius, diffUsages } from "./diff.js";
 import { loadGroundTruth } from "./groundTruth.js";
 import { locateSource } from "./lensLocate.js";
 import { overlayScript } from "./lensOverlay.js";
@@ -234,9 +234,28 @@ export async function startLensServer(options: LensServerOptions): Promise<LensS
       const body = (await readBody(req)) as Record<string, unknown>;
       const value = text(body.value, "value").trim();
       const kind =
-        body.kind === "color" || body.kind === "font-size" || body.kind === "spacing" || body.kind === "motion" ? body.kind : detectValueKind(value);
+        body.kind === "color" || body.kind === "font-size" || body.kind === "spacing" || body.kind === "motion" || body.kind === "radius"
+          ? body.kind
+          : detectValueKind(value);
       const role = body.role === "bg" || body.role === "text" || body.role === "border" ? body.role : undefined;
       const { groundTruth } = truth();
+      if (kind === "radius") {
+        const radius = diffRadius(value, groundTruth.tokens);
+        const nearest = radius.nearestToken;
+        return send(
+          res,
+          200,
+          {
+            value,
+            kind,
+            severity: radius.severity,
+            matched: radius.severity === "match",
+            ...(nearest ? { nearestToken: nearest, nearestValue: groundTruth.tokens[nearest] } : {}),
+            ...(nearest && (radius.severity === "match" || radius.severity === "near-miss") ? { suggestion: `var(${nearest})` } : {}),
+          },
+          cors
+        );
+      }
       const [finding] = diffUsages([{ file: "<lookup>", line: 1, kind, rawValue: value, ...(role ? { role } : {}) }], groundTruth);
       if (finding) attachSuggestions([finding]);
       const nearest = finding?.nearestToken;

@@ -188,7 +188,7 @@ Tools exposed (100% local, zero network calls; the first five are read-only):
 
 #### Lens: edit in the browser, fix with your agent
 
-The [Lens playground](https://www.maddoxengine.com/lens) shows the idea on a demo site. `maddox lens` does it on your own dev site: pick an element, see its colour, font size, padding and radius against your tokens, snap an off-token value to the nearest token, or pin a note. Each one is queued in `.maddox/lens-edits.json`, and your coding agent reads the queue with `list_visual_edits`, makes the change in the source, and calls `resolve_visual_edit`.
+The [Lens playground](https://www.maddoxengine.com/lens) shows the idea on a demo site. `maddox lens` does it on your own dev site: pick an element, see its colour, font size and padding against your tokens, and its radius against your radius tokens, snap an off-token value to the nearest token, or pin a note. The scan itself does not check radius. Each one is queued in `.maddox/lens-edits.json`, and your coding agent reads the queue with `list_visual_edits`, makes the change in the source, and calls `resolve_visual_edit`.
 
 ```bash
 npx maddox-engine lens --origin http://localhost:3000 --token <16+ characters of your choice>

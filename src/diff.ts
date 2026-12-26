@@ -202,6 +202,30 @@ function spacingCandidates(tokens: GroundTruth["tokens"]): TokenEntry[] {
   return Object.entries(tokens).filter(([name, value]) => SPACING_NAME_RE.test(name) && toPx(value) !== null);
 }
 
+// Radius tokens only (`--radius`, `--radius-md`, `--rounded-lg`). Spacing steps stay out, even when the pixel size matches.
+const RADIUS_NAME_RE = /^--(?:radius|rounded)(?:[-_].+)?$/i;
+
+function radiusCandidates(tokens: GroundTruth["tokens"]): TokenEntry[] {
+  return Object.entries(tokens).filter(([name, value]) => RADIUS_NAME_RE.test(name) && toPx(value) !== null);
+}
+
+// Computed `border-radius` is one length, or two to four equal corners. Mixed corners and percentages are not a single token.
+function singleRadiusLength(value: string): string | null {
+  const parts = value.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 1) return parts[0];
+  if (parts.length >= 2 && parts.length <= 4 && parts.every((part) => part === parts[0])) return parts[0];
+  return null;
+}
+
+/** Lens radius lookup. The scanner does not check radius, and this never falls back to spacing tokens. */
+export function diffRadius(rawValue: string, tokens: GroundTruth["tokens"]): Pick<Finding, "severity" | "nearestToken"> {
+  const length = singleRadiusLength(rawValue);
+  const candidates = radiusCandidates(tokens);
+  if (!length || candidates.length === 0) return { severity: "unrecognized" };
+  const finding = diffLength({ file: "", line: 0, kind: "spacing", rawValue: length }, candidates);
+  return { severity: finding.severity, ...(finding.nearestToken ? { nearestToken: finding.nearestToken } : {}) };
+}
+
 // Tailwind's own default type and spacing scales (v4's theme). A Tailwind project that declares no steps still has these.
 const TAILWIND_TYPE_SCALE: Record<string, string> = {
   "--text-xs": "0.75rem", "--text-sm": "0.875rem", "--text-base": "1rem", "--text-lg": "1.125rem", "--text-xl": "1.25rem",
