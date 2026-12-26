@@ -208,3 +208,49 @@ test("GET /overlay.js serves the overlay only with the token in the query, as Ja
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("a radius lookup matches a radius token, not a spacing token of the same size", async () => {
+  const root = mkdtempSync(join(tmpdir(), "maddox-lens-radius-"));
+  mkdirSync(join(root, "src"), { recursive: true });
+  writeFileSync(
+    join(root, "theme.css"),
+    `@theme {\n  --color-brand: #2563eb;\n  --spacing-2: 8px;\n  --radius-md: 8px;\n  --text-sm: 14px;\n}\n`
+  );
+  writeFileSync(join(root, "maddox.config.json"), JSON.stringify({ project: "demo", theme: "theme.css", source: "src" }));
+  writeFileSync(join(root, "src/Hero.tsx"), `export const A = 1;\n`);
+  const { srv, call } = await boot(root);
+  try {
+    const radius = await call("/lookup", { method: "POST", body: JSON.stringify({ value: "8px", kind: "radius" }) });
+    assert.equal(radius.status, 200);
+    const radiusBody = (await radius.json()) as { kind: string; matched: boolean; nearestToken?: string };
+    assert.equal(radiusBody.kind, "radius");
+    assert.equal(radiusBody.matched, true);
+    assert.equal(radiusBody.nearestToken, "--radius-md");
+
+    const near = await call("/lookup", { method: "POST", body: JSON.stringify({ value: "10px", kind: "radius" }) });
+    const nearBody = (await near.json()) as { nearestToken?: string; severity: string };
+    assert.equal(nearBody.severity, "near-miss");
+    assert.equal(nearBody.nearestToken, "--radius-md");
+
+    const spacing = await call("/lookup", { method: "POST", body: JSON.stringify({ value: "8px", kind: "spacing" }) });
+    const spacingBody = (await spacing.json()) as { nearestToken?: string };
+    assert.equal(spacingBody.nearestToken, "--spacing-2");
+
+    const corners = await call("/lookup", { method: "POST", body: JSON.stringify({ value: "8px 8px 8px 8px", kind: "radius" }) });
+    const cornersBody = (await corners.json()) as { nearestToken?: string; matched: boolean };
+    assert.equal(cornersBody.matched, true);
+    assert.equal(cornersBody.nearestToken, "--radius-md");
+
+    const pill = await call("/lookup", { method: "POST", body: JSON.stringify({ value: "50%", kind: "radius" }) });
+    const pillBody = (await pill.json()) as { nearestToken?: string; severity: string };
+    assert.equal(pillBody.severity, "unrecognized");
+    assert.equal(pillBody.nearestToken, undefined);
+
+    const overlay = await call("/overlay.js");
+    const js = await overlay.text();
+    assert.match(js, /border-radius", label: "Radius", kind: "radius"/);
+  } finally {
+    await srv.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
