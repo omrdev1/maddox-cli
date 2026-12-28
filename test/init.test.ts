@@ -1,10 +1,18 @@
 import test from "node:test";
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { applyInit, formatInitPlan, planInit } from "../src/init.js";
+
+/** What `npm install -D maddox-engine` leaves in `dir`: the bin link and the package. */
+function installIn(dir: string) {
+  mkdirSync(join(dir, "node_modules", ".bin"), { recursive: true });
+  mkdirSync(join(dir, "node_modules", "maddox-engine", "dist"), { recursive: true });
+  writeFileSync(join(dir, "node_modules", ".bin", "maddox"), "");
+  writeFileSync(join(dir, "node_modules", "maddox-engine", "dist", "cli.js"), "");
+}
 
 function makeTempApp() {
   const root = mkdtempSync(join(tmpdir(), "maddox-init-"));
@@ -72,7 +80,7 @@ test("applyInit skips the Claude hook when maddox-engine is not installed locall
 test("applyInit writes the local Claude hook once maddox-engine is installed locally, without duplicating on re-run", () => {
   const root = makeTempApp();
   try {
-    writeFileSync(join(root, "package.json"), JSON.stringify({ devDependencies: { "maddox-engine": "^0.14.1" } }));
+    installIn(root);
 
     const first = planInit({ cwd: root });
     applyInit(first);
@@ -105,7 +113,7 @@ test("merges into existing .claude/settings.json and .mcp.json without overwriti
       join(root, ".mcp.json"),
       JSON.stringify({ mcpServers: { other: { command: "other-mcp", args: [] } } })
     );
-    writeFileSync(join(root, "package.json"), JSON.stringify({ devDependencies: { "maddox-engine": "^0.12.0" } }));
+    installIn(root);
 
     const plan = planInit({ cwd: root, claudeSettings: "shared", rules: "skip" });
     applyInit(plan);
@@ -182,10 +190,7 @@ test("init says nothing about it when a config already exists, since it will not
 function makeGitApp(opts: { localBin?: boolean } = {}) {
   const root = makeTempApp();
   execFileSync("git", ["init", "-q"], { cwd: root });
-  if (opts.localBin) {
-    mkdirSync(join(root, "node_modules", ".bin"), { recursive: true });
-    writeFileSync(join(root, "node_modules", ".bin", "maddox"), "");
-  }
+  if (opts.localBin) installIn(root);
   return root;
 }
 const hookPath = (root: string) => join(root, ".git", "hooks", "pre-commit");
@@ -325,3 +330,69 @@ test("init never rewrites an existing Maddox block, but a deleted block comes ba
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+// ---- where the installed copy is: npm workspaces, pnpm, and declared but not installed ----
+
+/** A repository with an app in apps/web that lists maddox-engine, as npm and pnpm workspaces have. */
+function withWorkspace(fn: (repo: string, app: string) => void) {
+  const repo = realpathSync(mkdtempSync(join(tmpdir(), "maddox-init-ws-")));
+  const app = join(repo, "apps", "web");
+  try {
+    execFileSync("git", ["init", "-q"], { cwd: repo });
+    mkdirSync(join(app, "src", "app"), { recursive: true });
+    writeFileSync(join(app, "src", "app", "globals.css"), "@theme {\n  --color-brand: #2ee6b8;\n}\n");
+    writeFileSync(join(app, "package.json"), JSON.stringify({ devDependencies: { "maddox-engine": "^0.15.5" } }));
+    fn(repo, app);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+}
+const actionFor = (root: string, file: string, extra: Record<string, unknown> = {}) =>
+  planInit({ cwd: root, ...extra }).actions.find((a) => a.file === file);
+const mcpEntry = (root: string) => JSON.parse(actionFor(root, ".mcp.json")?.content ?? "{}").mcpServers?.maddox;
+
+test("npm workspace: the binary npm put in the repo root is the one init points to", () =>
+  withWorkspace((repo, app) => {
+    installIn(repo);
+    assert.equal(mcpEntry(app).command, "../../node_modules/.bin/maddox");
+    assert.ok(existsSync(join(app, mcpEntry(app).command)));
+    assert.equal(actionFor(app, ".claude/settings.local.json")?.kind, "create");
+    // The line to add by hand is for the hook at the repo root, so its path starts there.
+    assert.match(preCommitAction(app)?.summary ?? "", /add `\.\/node_modules\/\.bin\/maddox hook pre-commit`/);
+  }));
+
+test("pnpm workspace: the binary stays in the app, and the repo root hook line says so", () =>
+  withWorkspace((_repo, app) => {
+    installIn(app);
+    assert.equal(mcpEntry(app).command, "./node_modules/.bin/maddox");
+    assert.match(preCommitAction(app)?.summary ?? "", /add `\.\/apps\/web\/node_modules\/\.bin\/maddox hook pre-commit`/);
+  }));
+
+test("a package.json entry with nothing installed is not a local copy, and init says to install first", () =>
+  withWorkspace((_repo, app) => {
+    const plan = planInit({ cwd: app });
+    assert.doesNotMatch(JSON.stringify(plan.actions), /node_modules\/\.bin\/maddox (hook claude-code|mcp)/);
+    assert.equal(mcpEntry(app).command, "npx");
+    assert.match(actionFor(app, ".claude/settings.local.json")?.summary ?? "", /in package\.json but not installed[^]*`npm install`/);
+  }));
+
+test("an install outside the repository is not used", () => {
+  const outer = realpathSync(mkdtempSync(join(tmpdir(), "maddox-init-out-")));
+  try {
+    installIn(outer);
+    const repo = join(outer, "repo");
+    mkdirSync(join(repo, "src"), { recursive: true });
+    writeFileSync(join(repo, "src", "globals.css"), "@theme {\n  --color-brand: #2ee6b8;\n}\n");
+    execFileSync("git", ["init", "-q"], { cwd: repo });
+    assert.equal(mcpEntry(repo).command, "npx");
+  } finally {
+    rmSync(outer, { recursive: true, force: true });
+  }
+});
+
+test("a pnpm project is told the pnpm command", () =>
+  withWorkspace((repo, app) => {
+    writeFileSync(join(repo, "pnpm-lock.yaml"), "");
+    writeFileSync(join(app, "package.json"), "{}");
+    assert.match(actionFor(app, ".claude/settings.local.json")?.summary ?? "", /`pnpm add -D maddox-engine`/);
+  }));

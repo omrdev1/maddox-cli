@@ -161,6 +161,8 @@ On a new Tailwind v4 project it turns on strict checking (`"tailwindDefaults": "
 
 If `maddox-engine` is not installed locally, `maddox init` skips wiring the Claude Code hook so it never leaves a slow `npx -y` command running on every edit.
 
+**Workspaces.** Run `init` in the app's own folder. npm puts the binary in the repository root and pnpm keeps it in the app, so `init` looks in both and only writes a path that exists. If `maddox-engine` is in `package.json` but not installed yet, it asks you to install first.
+
 In a git repository it also offers the [git pre-commit hook](#git-pre-commit): it creates `.git/hooks/pre-commit`, or adds a marked block to a shell hook you already have, and running `init` again changes nothing. It leaves your hooks alone when `core.hooksPath` is set (Husky and similar), in a git worktree, or when the repository root is above the project folder, and prints the one line to add instead. Without a local install the hook runs through `npx`, which adds about half a second to each commit. `--no-pre-commit` skips it.
 
 #### MCP server (Claude Code, Cursor, Windsurf, Codex, Antigravity)
