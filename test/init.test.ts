@@ -1,26 +1,27 @@
 import test from "node:test";
 import { execFileSync, spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { applyInit, formatInitPlan, planInit } from "../src/init.js";
 
 /** What `npm install -D maddox-engine` leaves in `dir`: the bin link and the package. */
-function installIn(dir: string) {
+function installIn(dir: string, version = "1.2.3") {
   mkdirSync(join(dir, "node_modules", ".bin"), { recursive: true });
   mkdirSync(join(dir, "node_modules", "maddox-engine", "dist"), { recursive: true });
   writeFileSync(join(dir, "node_modules", ".bin", "maddox"), "");
   writeFileSync(join(dir, "node_modules", "maddox-engine", "dist", "cli.js"), "");
+  writeFileSync(join(dir, "node_modules", "maddox-engine", "package.json"), JSON.stringify({ name: "maddox-engine", version }));
 }
 
 const CLI_IN = "node_modules/maddox-engine/dist/cli.js";
 const hookEntry = (cli: string) => ({ type: "command", command: "node", args: [cli, "hook", "claude-code"] });
 
 const VERSION = (JSON.parse(readFileSync("package.json", "utf8")) as { version: string }).version;
-// The same entry for every tool, installed copy or not: each tool starts it from a different folder, and npx finds the
-// project's copy from any of them, where a relative path only works from one.
-const MCP_ENTRY = { command: "npx", args: ["-y", `maddox-engine@${VERSION}`, "mcp", "--prefer-local"] };
+// The same entry for every tool: npx puts the project's own copy on the path from any folder in it, whatever its version,
+// and only when there is none does the pinned version run.
+const MCP_ENTRY = { command: "npx", args: ["-c", `maddox mcp || npx --call= -y maddox-engine@${VERSION} mcp`] };
 const LOCAL_LINE = "./node_modules/.bin/maddox hook pre-commit || exit 1";
 const pinnedLine = (version: string) =>
   `if [ -x ./node_modules/.bin/maddox ]; then ./node_modules/.bin/maddox hook pre-commit; else npx -y maddox-engine@${version} hook pre-commit; fi || exit 1`;
@@ -572,18 +573,25 @@ test("pre-commit: the hook runs an installed copy when there is one, passes on i
 
 test(".mcp.json: an existing entry is never changed, and init says what to change when it needs it", () => {
   const npx = (spec: string, ...rest: string[]) => ({ command: "npx", args: ["-y", spec, "mcp", ...rest] });
-  const pinned = JSON.stringify(npx(`maddox-engine@${VERSION}`, "--prefer-local"));
+  const ours = (version: string) => ({ command: "npx", args: ["-c", `maddox mcp || npx --call= -y maddox-engine@${version} mcp`] });
+  const wantedText = JSON.stringify(MCP_ENTRY);
+  // The installed copy in these cases is 1.2.3.
   const cases: [boolean, Record<string, unknown>, RegExp, string?][] = [
-    [false, npx("maddox-engine"), /not pinned/, pinned],
-    [false, npx("maddox-engine@latest"), /not pinned/, pinned],
-    [false, npx("maddox-engine@0.0.1"), /0\.0\.1, which is older/, pinned],
+    [false, npx("maddox-engine"), /not pinned/, wantedText],
+    [false, npx("maddox-engine@latest"), /not pinned/, wantedText],
+    [false, npx("maddox-engine@0.0.1"), /0\.0\.1, which is older/, wantedText],
     [false, npx(`maddox-engine@${VERSION}`), /already configured$/],
     [false, npx("maddox-engine@999.0.0"), /already configured$/],
-    [false, { command: "./node_modules/.bin/maddox", args: ["mcp"] }, /started in a subfolder/, pinned],
-    [false, { command: "/gone/node_modules/.bin/maddox", args: ["mcp"] }, /does not exist/, pinned],
-    [true, npx("maddox-engine"), /not pinned/, pinned],
-    [true, npx("maddox-engine@0.0.1", "--prefer-local"), /already configured$/],
-    [true, { command: "./node_modules/.bin/maddox", args: ["mcp"] }, /started in a subfolder/, pinned],
+    [false, ours(VERSION), /already configured$/],
+    [false, ours("0.0.1"), /0\.0\.1, which is older/, wantedText],
+    [false, { command: "./node_modules/.bin/maddox", args: ["mcp"] }, /started in a subfolder/, wantedText],
+    [false, { command: "/gone/node_modules/.bin/maddox", args: ["mcp"] }, /does not exist/, wantedText],
+    [true, npx("maddox-engine"), /not pinned/, wantedText],
+    [true, npx("maddox-engine@0.0.1"), /0\.0\.1, but 1\.2\.3 is installed/, wantedText],
+    [true, npx("maddox-engine@999.0.0"), /999\.0\.0, but 1\.2\.3 is installed/, wantedText],
+    [true, npx("maddox-engine@1.2.3"), /already configured$/],
+    [true, ours("0.0.1"), /already configured$/], // the installed copy runs, so the version in the fallback does not matter
+    [true, { command: "./node_modules/.bin/maddox", args: ["mcp"] }, /started in a subfolder/, wantedText],
     [true, { command: "my-wrapper" }, /already configured$/],
   ];
   for (const [localBin, entry, message, wanted] of cases) {
@@ -618,7 +626,7 @@ const TOOL_FILES = {
   windsurf: ".devin/mcp_config.json",
   antigravity: ".agents/mcp_config.json",
 } as const;
-const CODEX_TABLE = `[mcp_servers.maddox]\ncommand = "npx"\nargs = ["-y", "maddox-engine@${VERSION}", "mcp", "--prefer-local"]\n`;
+const CODEX_TABLE = `[mcp_servers.maddox]\ncommand = "npx"\nargs = ["-c", "maddox mcp || npx --call= -y maddox-engine@${VERSION} mcp"]\n`;
 const put = (root: string, file: string, text: string) => {
   mkdirSync(dirname(join(root, file)), { recursive: true });
   writeFileSync(join(root, file), text);
@@ -746,4 +754,85 @@ test("rules: the Cursor rule file is always applied, and an old one that never w
     const action = actionFor(root, ".cursor/rules/maddox.mdc");
     assert.equal(action?.kind, "skip");
     assert.match(action?.summary ?? "", /alwaysApply: true/);
+  }));
+
+// ---- the MCP entry itself, run the way a tool runs it ----
+
+/** Runs the entry from `cwd` with no network, and with the inner npx replaced by one that prints what it was asked for. */
+function runEntry(root: string, cwd: string) {
+  const bin = join(root, "fake-bin");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, "npx"), '#!/bin/sh\necho "download $*"\n', { mode: 0o755 });
+  const realNpx = execFileSync("sh", ["-c", "command -v npx"], { encoding: "utf8" }).trim();
+  // `npm test` and npx pass their own settings on, including which project they run in.
+  const clean = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.toLowerCase().startsWith("npm_")));
+  const env = { ...clean, PATH: `${bin}:${process.env.PATH}`, npm_config_registry: "http://127.0.0.1:9", npm_config_cache: join(root, "empty-cache"), npm_config_update_notifier: "false" };
+  return spawnSync(realNpx, MCP_ENTRY.args, { cwd, env, encoding: "utf8" }).stdout.trim();
+}
+
+test("the MCP entry runs an installed copy of any version, offline, from a subfolder of an npm or pnpm workspace app", { skip: process.platform === "win32" }, () => {
+  for (const where of ["npm", "pnpm"]) {
+    withWorkspace((repo, app) => {
+      writeFileSync(join(repo, "package.json"), JSON.stringify({ private: true, workspaces: ["apps/*"] }));
+      const home = where === "npm" ? repo : app;
+      installIn(home, "0.0.1");
+      writeFileSync(join(home, "node_modules", ".bin", "maddox"), '#!/bin/sh\necho "installed $*"\n');
+      chmodSync(join(home, "node_modules", ".bin", "maddox"), 0o755);
+      assert.equal(runEntry(repo, app), "installed mcp", where);
+      assert.equal(runEntry(repo, join(app, "src", "app")), "installed mcp", `${where} subfolder`);
+    });
+  }
+});
+
+test("the MCP entry asks for the pinned version only when nothing is installed", { skip: process.platform === "win32" }, () =>
+  withWorkspace((repo, app) => assert.equal(runEntry(repo, app), `download --call= -y maddox-engine@${VERSION} mcp`)));
+
+// ---- files that are reached through a link out of the project ----
+
+test("a settings folder linked outside the project is skipped with the text to add, and init finishes the rest", { skip: process.platform === "win32" }, () => {
+  const tools = Object.keys(TOOL_FILES) as (keyof typeof TOOL_FILES)[];
+  for (const target of ["outside", "missing"] as const) {
+    withGitApp(false, (root) => {
+      const outside = mkdtempSync(join(tmpdir(), "maddox-init-linked-"));
+      try {
+        for (const tool of tools) symlinkSync(target === "outside" ? outside : join(outside, "missing"), join(root, dirname(TOOL_FILES[tool])));
+        const dry = planInit({ cwd: root, tools, dryRun: true });
+        const plan = planInit({ cwd: root, tools });
+        assert.deepEqual(dry.actions, plan.actions); // --dry-run shows exactly what will happen
+        for (const tool of tools) {
+          const action = plan.actions.find((a) => a.file === TOOL_FILES[tool]);
+          assert.equal(action?.kind, "skip", tool);
+          assert.match(action?.summary ?? "", /link/, tool);
+          assert.ok(action?.summary.includes(`npx --call= -y maddox-engine@${VERSION} mcp`), tool);
+        }
+        applyInit(plan);
+        for (const file of ["maddox.config.json", ".mcp.json", "AGENTS.md", ".git/hooks/pre-commit"]) assert.ok(existsSync(join(root, file)), file);
+        assert.deepEqual(readdirSync(outside), []);
+      } finally {
+        rmSync(outside, { recursive: true, force: true });
+      }
+    });
+  }
+});
+
+test("a linked rules file or a plain file in the way is skipped too, and a link inside the project still works", { skip: process.platform === "win32" }, () =>
+  inTempApp((root) => {
+    const outside = mkdtempSync(join(tmpdir(), "maddox-init-linked-"));
+    try {
+      writeFileSync(join(outside, "shared.md"), "# shared by many projects\n");
+      symlinkSync(join(outside, "shared.md"), join(root, "CLAUDE.md"));
+      put(root, ".codex", "a file, not a folder");
+      mkdirSync(join(root, "settings"));
+      symlinkSync(join(root, "settings"), join(root, ".cursor"));
+      const plan = planInit({ cwd: root });
+      const rules = plan.actions.find((a) => a.file === "CLAUDE.md");
+      assert.equal(rules?.kind, "skip");
+      assert.match(rules?.summary ?? "", /Do not write raw hex/);
+      assert.equal(plan.actions.find((a) => a.file === TOOL_FILES.codex)?.kind, "skip");
+      applyInit(plan);
+      assert.equal(readFileSync(join(outside, "shared.md"), "utf8"), "# shared by many projects\n");
+      assert.ok(existsSync(join(root, "settings", "mcp.json")));
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
   }));

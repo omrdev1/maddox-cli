@@ -1,9 +1,7 @@
 #!/usr/bin/env node
 
-import { readFileSync, realpathSync } from "node:fs";
-import { createRequire } from "node:module";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import {
   applyFixes,
   audit,
@@ -235,11 +233,6 @@ async function mcpCommand(args: string[]) {
     );
     process.exit(0);
   }
-  if (args.includes("--prefer-local")) {
-    const installed = installedCli();
-    // It reads the same command line, so it serves in place of this version.
-    if (installed) return void (await import(pathToFileURL(installed).href));
-  }
   const rootAt = args.indexOf("--root");
   const rootDir = rootAt !== -1 ? args[rootAt + 1] : undefined;
   try {
@@ -248,17 +241,6 @@ async function mcpCommand(args: string[]) {
   } catch (err) {
     console.error(`Maddox MCP server could not start: ${err instanceof Error ? err.message : String(err)}`);
     process.exit(SCAN_ERROR);
-  }
-}
-
-/** The CLI of the maddox-engine installed in the current project, unless that is the one already running. */
-function installedCli(): string | null {
-  try {
-    const pkg = createRequire(join(process.cwd(), "maddox.config.json")).resolve("maddox-engine/package.json");
-    const cli = realpathSync(join(dirname(pkg), "dist", "cli.js"));
-    return cli === realpathSync(fileURLToPath(import.meta.url)) ? null : cli;
-  } catch {
-    return null;
   }
 }
 
@@ -274,7 +256,7 @@ async function initCommand(args: string[]) {
         "  Also adds the MCP server for Cursor, Codex, Windsurf (Devin Desktop) and Antigravity, in each tool's own project file,\n" +
         "  when the project already uses that tool or --tools names it.\n" +
         "  Never overwrites existing entries. Run it again to refresh the version in its own pre-commit block.\n" +
-        "  The MCP entries, and the pre-commit hook without an installed copy, use npx with this exact version.\n" +
+        "  The MCP entries and the pre-commit hook use the installed copy, or npx with this exact version when there is none.\n" +
         "  Use --dry-run to preview without writing."
     );
     process.exit(0);
@@ -424,9 +406,8 @@ async function main() {
         "new drift back to the agent (`--insist` asks Claude Code to address it before continuing).\n" +
         "  maddox hook pre-commit [--all] blocks git commits that add drift in staged files (`--all` checks " +
         "all drift in staged files, not only what the commit adds).\n" +
-        "  maddox mcp [--root <dir>] [--prefer-local] starts a local MCP server over stdio (get_design_tokens, " +
-        "find_token, check_code, scan_project; list_visual_edits, resolve_visual_edit for Lens edits). `--prefer-local` uses " +
-        "the copy installed in the project when there is one.\n" +
+        "  maddox mcp [--root <dir>] starts a local MCP server over stdio (get_design_tokens, " +
+        "find_token, check_code, scan_project; list_visual_edits, resolve_visual_edit for Lens edits).\n" +
         "  maddox lens --origin <dev-site-url> [--port <n>] starts the local Lens server (127.0.0.1 only) that queues " +
         "overlay edits into .maddox/lens-edits.json.\n" +
         "  maddox init [--dry-run] [--yes] detects your theme CSS and wires maddox.config.json, Claude Code hook, " +

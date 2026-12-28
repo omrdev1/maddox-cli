@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { homedir } from "node:os";
@@ -52,6 +52,8 @@ export interface PlannedAction {
   kind: "create" | "update" | "skip";
   summary: string;
   content?: string;
+  /** The part of `content` that is Maddox's, to print when the file can't be written. All of it when not set. */
+  addition?: string;
   /** Written with the executable bit set (a git hook must be executable). */
   executable?: boolean;
 }
@@ -313,24 +315,28 @@ function planClaudeHook(root: string, mode: "local" | "shared", install: string 
     };
   }
 
+  const added = { matcher: "Edit|Write|MultiEdit", hooks: [{ type: "command", command: "node", args: args(install) }] };
   const hooks = isObject(existing.hooks) ? { ...existing.hooks } : {};
   hooks.PostToolUse = [
     ...(Array.isArray(hooks.PostToolUse) ? hooks.PostToolUse : []),
-    { matcher: "Edit|Write|MultiEdit", hooks: [{ type: "command", command: "node", args: args(install) }] },
+    added,
   ];
   return {
     file: rel,
     kind: existsSync(full) ? "update" : "create",
     summary: `add Claude Code PostToolUse hook (node ${args(install).join(" ")})`,
     content: JSON.stringify({ ...existing, hooks }, null, 2) + "\n",
+    addition: JSON.stringify({ hooks: { PostToolUse: [added] } }),
   };
 }
 
 /**
  * The MCP server entry, the same for every tool. Each tool starts the server from its own choice of folder, often the
- * subfolder it was opened in, where a relative path to the installed copy fails. npx finds that copy from any folder.
+ * subfolder it was opened in, where a relative path fails. `npx -c` puts the project's own copy on the path from any
+ * folder in it, so that copy runs whatever its version, with no download. Only without one does the pinned version run.
+ * `--call=` stops the inner npx from inheriting the outer one's `-c`.
  */
-const MCP_ENTRY = { command: "npx", args: ["-y", PINNED, "mcp", "--prefer-local"] };
+const MCP_ENTRY = { command: "npx", args: ["-c", `maddox mcp || npx --call= -y ${PINNED} mcp`] };
 const MCP_SUMMARY = `add maddox MCP server (${commandLine(MCP_ENTRY)})`;
 const CODEX_KEYS = `command = "npx"\nargs = [${MCP_ENTRY.args.map((arg) => JSON.stringify(arg)).join(", ")}]\n`;
 
@@ -345,11 +351,30 @@ export const MCP_TOOLS = {
 } as const;
 export type McpTool = keyof typeof MCP_TOOLS;
 
+/** The version of the copy in `install`. */
+function installedVersion(install: string): string | undefined {
+  try {
+    return (JSON.parse(readFileSync(join(install, dirname(CLI_SCRIPT), "..", "package.json"), "utf8")) as { version?: string }).version;
+  } catch {
+    return undefined;
+  }
+}
+
+/** What is wrong with an MCP entry that is already there, or null. */
+function entryProblem(entry: Record<string, unknown>, install: string | null): string | null {
+  const line = commandLine(entry);
+  const spec = /(?:^|\s)maddox-engine(?:@(\S+))?(?=\s|$)/.exec(line);
+  if (!spec) return brokenPath(entry);
+  if (!install) return versionProblem(line);
+  if (line.includes("maddox mcp ||")) return null;
+  if (compareVersions(spec[1], VERSION) === null) return "it is not pinned to an exact version";
+  const installed = installedVersion(install);
+  return spec[1] === installed ? null : `it names ${spec[1]}, but ${installed ?? "another version"} is installed, so npx downloads ${spec[1]} and uses that`;
+}
+
 /** The skip message for an entry that is already there, with what to change when it needs it. */
 function existingEntry(file: string, entry: Record<string, unknown>, install: string | null, wanted: string): PlannedAction {
-  const line = commandLine(entry);
-  const viaNpx = /(?:^|\s)maddox-engine(?:@\S+)?(?=\s|$)/.test(line);
-  const problem = !viaNpx ? brokenPath(entry) : install && line.includes("--prefer-local") ? null : versionProblem(line);
+  const problem = entryProblem(entry, install);
   const advice = problem ? ` (left unchanged), but ${problem}. Change its command and args to ${wanted}` : "";
   return { file, kind: "skip", summary: `maddox MCP server already configured${advice}` };
 }
@@ -382,6 +407,7 @@ function planMcpJson(root: string, file: string, install: string | null): Planne
     kind: existsSync(full) ? "update" : "create",
     summary: MCP_SUMMARY,
     content: JSON.stringify({ ...existing, mcpServers: { ...servers, maddox: MCP_ENTRY } }, null, 2) + "\n",
+    addition: JSON.stringify({ mcpServers: { maddox: MCP_ENTRY } }),
   };
 }
 
@@ -405,7 +431,7 @@ function planCodexConfig(root: string, file: string, install: string | null): Pl
     return { file, kind: "skip", summary: `it may already set up MCP servers in another form (left unchanged). If maddox is not there, add:\n${table.trimEnd().replace(/^/gm, "             ")}` };
   }
   const gap = current === "" ? "" : current.endsWith("\n") ? "\n" : "\n\n";
-  return { file, kind: current === "" ? "create" : "update", summary: `${MCP_SUMMARY}. Codex reads it once you trust the project`, content: `${current}${gap}${table}` };
+  return { file, kind: current === "" ? "create" : "update", summary: `${MCP_SUMMARY}. Codex reads it once you trust the project`, content: `${current}${gap}${table}`, addition: table };
 }
 
 const PRE_COMMIT_START = "# >>> maddox pre-commit (added by maddox init) >>>";
@@ -486,6 +512,7 @@ function planPreCommitHook(root: string, install: string | null): PlannedAction 
       kind: "update",
       summary: `refresh the Maddox block, nothing else in the file:\n             - ${current}\n             + ${command} || exit 1`,
       content: `${existing.slice(0, bodyStart)}${command} || exit 1\n${existing.slice(end)}`,
+      addition: block,
     };
   }
   const own = /^.*\bmaddox(?:-engine(?:@[^\s"']+)?)?["']?\s+hook\s+pre-commit.*$/m.exec(existing)?.[0];
@@ -505,6 +532,7 @@ function planPreCommitHook(root: string, install: string | null): PlannedAction 
     kind: "update",
     summary: `add a Maddox block to your existing pre-commit hook (${command})`,
     content: `${existing}${separator}\n${block}`,
+    addition: block,
     executable: true,
   };
 }
@@ -528,6 +556,7 @@ function planRulesFile(root: string, target: RulesFile): PlannedAction {
       kind: "update",
       summary: "append short Maddox design-token rules snippet",
       content: `${current}${separator}${RULES_SNIPPET}`,
+      addition: RULES_SNIPPET,
     };
   }
   return {
@@ -555,6 +584,34 @@ function defaultRulesFiles(root: string, tools: McpTool[]): RulesFile[] {
   return tools.length > 0 ? ["agents"] : ["claude"];
 }
 
+/** True when writing `file` would leave the project through a link, or something other than a folder is in the way. */
+function outOfReach(root: string, file: string): boolean {
+  try {
+    resolveInside(root, file);
+    // Whatever exists on the way must be usable: a link to nowhere, or a file where a folder belongs, throws here.
+    const parts = file.split("/");
+    for (let n = 1; n <= parts.length; n++) {
+      const path = join(root, ...parts.slice(0, n));
+      if (!lstatSync(path, { throwIfNoEntry: false })) return false;
+      if (n < parts.length ? !statSync(path).isDirectory() : !statSync(path).isFile()) return true;
+    }
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+/** Skips a file init can't write safely, and prints what to add, so the rest of the setup still happens. */
+function skipOutOfReach(root: string, action: PlannedAction): PlannedAction {
+  if (action.kind === "skip" || action.content === undefined || !outOfReach(root, action.file)) return action;
+  const text = (action.addition ?? action.content).trimEnd().replace(/^/gm, "             ");
+  return {
+    file: action.file,
+    kind: "skip",
+    summary: `it is a link, or is reached through one, that leads outside the project, or a file is in the way (left unchanged). Add this yourself:\n${text}`,
+  };
+}
+
 export function planInit(options: InitOptions): InitResult {
   const root = resolve(options.cwd);
   const theme = options.theme
@@ -571,7 +628,7 @@ export function planInit(options: InitOptions): InitResult {
 
   const install = findInstall(root);
   const strict = options.tailwindDefaults === undefined && isTailwindTheme(root, theme);
-  const config = planConfigFile(root, theme, source, strict ? "flag" : options.tailwindDefaults);
+  const config = skipOutOfReach(root, planConfigFile(root, theme, source, strict ? "flag" : options.tailwindDefaults));
   actions.push(config);
   const strictByDefault = strict && config.kind === "create";
 
@@ -603,7 +660,7 @@ export function planInit(options: InitOptions): InitResult {
     if (preCommit) actions.push(preCommit);
   }
 
-  return { root, theme, source, dryRun: Boolean(options.dryRun), actions, strictByDefault, ...(install ? {} : { installFirst: installAdvice(root) }) };
+  return { root, theme, source, dryRun: Boolean(options.dryRun), actions: actions.map((action) => skipOutOfReach(root, action)), strictByDefault, ...(install ? {} : { installFirst: installAdvice(root) }) };
 }
 
 export function applyInit(result: InitResult): void {

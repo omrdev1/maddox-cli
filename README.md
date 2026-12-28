@@ -191,7 +191,7 @@ The entry is the same in every JSON file:
   "mcpServers": {
     "maddox": {
       "command": "npx",
-      "args": ["-y", "maddox-engine@<version>", "mcp", "--prefer-local"]
+      "args": ["-c", "maddox mcp || npx --call= -y maddox-engine@<version> mcp"]
     }
   }
 }
@@ -202,17 +202,19 @@ Codex uses TOML:
 ```toml
 [mcp_servers.maddox]
 command = "npx"
-args = ["-y", "maddox-engine@<version>", "mcp", "--prefer-local"]
+args = ["-c", "maddox mcp || npx --call= -y maddox-engine@<version> mcp"]
 ```
 
-- **Version:** `init` writes the exact version that ran it. `--prefer-local` hands over to the copy installed in your project, so your lockfile still decides.
-- **Folder:** tools start the server from the folder you opened, which can be a subfolder. `npx` finds the installed copy from there. A path such as `./node_modules/.bin/maddox` does not work from a subfolder.
+- **Installed copy:** the entry runs the copy installed in your project, whatever its version, so it keeps working when you update Maddox and needs no network.
+- **No installed copy:** it downloads the exact version that ran `init`, and nothing newer.
+- **Folder:** tools start the server from the folder you opened, which can be a subfolder. `npx` finds the installed copy from there, also in npm and pnpm workspaces. A path such as `./node_modules/.bin/maddox` does not work from a subfolder.
 - **Trust:** Codex, Grok Build and Antigravity only start servers from a project you have marked as trusted. Claude Code asks you to approve the server.
-- **Your own entries:** an entry you already have is never changed. If it is unpinned, older or uses a relative path, `init` prints what to change. It also leaves alone a file it can't edit safely, such as JSON with comments, and prints the text to add.
+- **Your own entries:** an entry you already have is never changed. If it is unpinned, uses a relative path, or names an older version or one you don't have installed, `init` prints what to change. It also leaves alone a file it can't edit safely, such as JSON with comments or a settings folder that links outside the project, and prints the text to add.
 - **Which folder to open:** `init` writes in the folder you run it in. If you open the repository root instead of the app in your editor, most of these tools won't see the app's files.
-- **Tested with:** Claude Code, Codex and Grok Build (Cursor's command line) on macOS. The Cursor editor, Devin Desktop and Antigravity follow their documentation, checked on 28 December 2026.
+- **Tried for real:** Claude Code, Codex and Grok Build (Cursor's command line), on macOS.
+- **Not tried yet:** the Cursor editor, Devin Desktop and Antigravity. Their setup follows each tool's documentation, checked on 28 December 2026. Windows has not been tried with any tool.
 
-Tools exposed (100% local, zero network calls; the first five are read-only):
+Tools exposed (100% local, zero network calls once Maddox is installed; the first five are read-only):
 - `get_design_tokens` — lists project color, font-size, spacing, and motion tokens from `maddox.config.json`.
 - `find_token` — checks a raw value (e.g. `#e05244` or `19px`) and returns the exact match or nearest token and fix.
 - `check_code` — checks a single file (or proposed file content) for drift before writing.
