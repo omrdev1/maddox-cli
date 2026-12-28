@@ -97,7 +97,7 @@ Checks one file, or proposed content passed on stdin, against the tokens in `mad
 
 #### Claude Code (`PostToolUse`)
 
-Runs after `Edit`, `Write` or `MultiEdit` and tells the agent only about newly introduced drift in that edit (never repeating the same finding in a session, and staying silent on non-style files or missing config). Add to `.claude/settings.json` (or `.claude/settings.local.json`) in a project with `maddox.config.json`:
+Runs after `Edit`, `Write` or `MultiEdit` and tells the agent only about newly introduced drift in that edit (never repeating the same finding in a session, and staying silent on non-style files or missing config). `maddox init` adds it for you. To add it by hand, put this in `.claude/settings.json` in a project with `maddox.config.json`:
 
 ```json
 {
@@ -108,7 +108,8 @@ Runs after `Edit`, `Write` or `MultiEdit` and tells the agent only about newly i
         "hooks": [
           {
             "type": "command",
-            "command": "./node_modules/.bin/maddox hook claude-code"
+            "command": "node",
+            "args": ["${CLAUDE_PROJECT_DIR}/node_modules/maddox-engine/dist/cli.js", "hook", "claude-code"]
           }
         ]
       }
@@ -117,7 +118,9 @@ Runs after `Edit`, `Write` or `MultiEdit` and tells the agent only about newly i
 }
 ```
 
-Pass `--insist` (`./node_modules/.bin/maddox hook claude-code --insist`) to return a `"block"` decision so Claude addresses the drift before continuing. Install `maddox-engine` as a dev dependency (`npm install -D maddox-engine`) so the hook runs in about 60 ms with no network requests on a pinned version.
+`${CLAUDE_PROJECT_DIR}` is the folder you start Claude Code in, so the hook works from any subfolder, with spaces in the path and on Windows. In an npm workspace the package is in the repository root, so the path from an app is `${CLAUDE_PROJECT_DIR}/../../node_modules/...`. In `.claude/settings.local.json`, use the full path to `cli.js` instead, as `init` does: Claude Code also reads that file from the repository root when you start it in a subfolder. An older entry that runs `./node_modules/.bin/maddox` fails from a subfolder; run `init` again and it prints what to change.
+
+Add `"--insist"` to the end of `args` to return a `"block"` decision so Claude addresses the drift before continuing. Install `maddox-engine` as a dev dependency (`npm install -D maddox-engine`) so the hook runs in about 60 ms with no network requests on a pinned version.
 
 **Keeping the check honest.** A `maddox-ignore` comment hides a value from Maddox, and a coding agent that has been handed raw values (a designer's spec, say) will sometimes add one to get a clean result. With `"ignoreComments": "flag"` in `maddox.config.json`, the hook reports an ignore comment that an edit *adds*, together with the values it hides, even when nothing else is wrong; with `--insist` it blocks until the agent deals with it. Exceptions the user wants stay allowed. The point is that they are visible, not that they are forbidden. The default is `"allow"`.
 
@@ -132,7 +135,7 @@ Measured on an Apple M1 Pro with Node 24, 40 runs each after warm-up, using the 
 | `hook claude-code`, a Write over a committed file that has drift | 147 to 166 ms | 151 to 175 ms |
 | `hook pre-commit`, one staged file | 431 ms | 440 ms |
 
-A Write over a committed file asks git for the committed version, and the pre-commit hook does that for every staged file, which is where their extra time goes. Running a hook through `npx` adds npx's own startup (about 0.4 to 0.5 seconds when `maddox-engine` is installed locally, or about 1.3 seconds plus an npm registry request when using `npx -y` without a local install). If you wired the hook with an earlier version of `maddox init`, install `maddox-engine` locally and change the hook command to `./node_modules/.bin/maddox hook claude-code`. Reproduce the table with `npm run build && node scripts/bench.mjs`.
+A Write over a committed file asks git for the committed version, and the pre-commit hook does that for every staged file, which is where their extra time goes. Running a hook through `npx` adds npx's own startup (about 0.4 to 0.5 seconds when `maddox-engine` is installed locally, or about 1.3 seconds plus an npm registry request when using `npx -y` without a local install). If you wired the hook with an earlier version of `maddox init`, install `maddox-engine` locally and run `npx maddox-engine init` again: it prints what to change. Reproduce the table with `npm run build && node scripts/bench.mjs`.
 
 #### Git pre-commit
 

@@ -14,6 +14,9 @@ function installIn(dir: string) {
   writeFileSync(join(dir, "node_modules", "maddox-engine", "dist", "cli.js"), "");
 }
 
+const CLI_IN = "node_modules/maddox-engine/dist/cli.js";
+const hookEntry = (cli: string) => ({ type: "command", command: "node", args: [cli, "hook", "claude-code"] });
+
 function makeTempApp() {
   const root = mkdtempSync(join(tmpdir(), "maddox-init-"));
   mkdirSync(join(root, "src", "app"), { recursive: true });
@@ -87,7 +90,7 @@ test("applyInit writes the local Claude hook once maddox-engine is installed loc
 
     const claude = JSON.parse(readFileSync(join(root, ".claude", "settings.local.json"), "utf8"));
     assert.equal(claude.hooks.PostToolUse.length, 1);
-    assert.equal(claude.hooks.PostToolUse[0].hooks[0].command, "./node_modules/.bin/maddox hook claude-code");
+    assert.deepEqual(claude.hooks.PostToolUse[0].hooks[0], hookEntry(join(root, CLI_IN)));
 
     const mcp = JSON.parse(readFileSync(join(root, ".mcp.json"), "utf8"));
     assert.equal(mcp.mcpServers.maddox.command, "./node_modules/.bin/maddox");
@@ -121,7 +124,7 @@ test("merges into existing .claude/settings.json and .mcp.json without overwriti
     const claude = JSON.parse(readFileSync(join(root, ".claude", "settings.json"), "utf8"));
     assert.deepEqual(claude.permissions, { allow: ["Read"] });
     assert.equal(claude.hooks.PostToolUse.length, 2);
-    assert.equal(claude.hooks.PostToolUse[1].hooks[0].command, "./node_modules/.bin/maddox hook claude-code");
+    assert.deepEqual(claude.hooks.PostToolUse[1].hooks[0], hookEntry(`\${CLAUDE_PROJECT_DIR}/${CLI_IN}`));
 
     const mcp = JSON.parse(readFileSync(join(root, ".mcp.json"), "utf8"));
     assert.ok(mcp.mcpServers.other);
@@ -395,4 +398,74 @@ test("a pnpm project is told the pnpm command", () =>
     writeFileSync(join(repo, "pnpm-lock.yaml"), "");
     writeFileSync(join(app, "package.json"), "{}");
     assert.match(actionFor(app, ".claude/settings.local.json")?.summary ?? "", /`pnpm add -D maddox-engine`/);
+  }));
+
+// ---- the Claude Code hook must run from any folder ----
+// settings.local.json at a repository root also serves sessions started in a subfolder, where ${CLAUDE_PROJECT_DIR} is
+// that subfolder, so the local file needs an absolute path. settings.json is only read from the folder it is in.
+
+const LOCAL = ".claude/settings.local.json";
+const SHARED = ".claude/settings.json";
+const writeHook = (dir: string, file: string, hook: Record<string, unknown>) => {
+  mkdirSync(join(dir, ".claude"), { recursive: true });
+  writeFileSync(join(dir, file), JSON.stringify({ hooks: { PostToolUse: [{ matcher: "Edit", hooks: [{ type: "command", ...hook }] }] } }));
+};
+const plannedHook = (root: string, file: string, extra: Record<string, unknown> = {}) =>
+  JSON.parse(actionFor(root, file, extra)?.content ?? "{}").hooks?.PostToolUse?.at(-1).hooks[0];
+
+test("claude hook: an npm workspace app points to the repo root's copy, absolute or from the project folder", () =>
+  withWorkspace((repo, app) => {
+    installIn(repo);
+    assert.deepEqual(plannedHook(app, LOCAL), hookEntry(join(repo, CLI_IN)));
+    assert.deepEqual(plannedHook(app, SHARED, { claudeSettings: "shared" }), hookEntry(`\${CLAUDE_PROJECT_DIR}/../../${CLI_IN}`));
+  }));
+
+test("claude hook: the command written works from a subfolder and from a path with spaces", () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "maddox init spaces ")));
+  try {
+    mkdirSync(join(root, "src", "deep"), { recursive: true });
+    writeFileSync(join(root, "src", "globals.css"), "@theme {\n  --color-brand: #2ee6b8;\n}\n");
+    installIn(root);
+    writeFileSync(join(root, CLI_IN), "console.log(process.argv.slice(2).join(' '))");
+    const hook = plannedHook(root, LOCAL);
+    const out = execFileSync(hook.command, hook.args, { cwd: join(root, "src", "deep"), encoding: "utf8" });
+    assert.equal(out.trim(), "hook claude-code");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("claude hook: an entry in any file Claude Code reads for this folder is recognised, so none is added twice", () =>
+  withWorkspace((repo, app) => {
+    installIn(repo);
+    const cli = join(repo, CLI_IN);
+    for (const [dir, file] of [[app, SHARED], [app, LOCAL], [repo, LOCAL]]) {
+      for (const hook of [{ command: "node", args: [cli, "hook", "claude-code"] }, { command: '"$CLAUDE_PROJECT_DIR"/node_modules/.bin/maddox hook claude-code --insist' }]) {
+        writeHook(dir, file, hook);
+        const action = actionFor(app, LOCAL);
+        assert.equal(action?.kind, "skip", `${file} ${JSON.stringify(hook)}`);
+        assert.match(action?.summary ?? "", /already configured/);
+        assert.doesNotMatch(action?.summary ?? "", /left unchanged/);
+      }
+      rmSync(join(dir, ".claude"), { recursive: true });
+    }
+  }));
+
+test("claude hook: an old relative entry, or one to a copy that is gone, is left alone with what to change", () =>
+  withWorkspace((_repo, app) => {
+    installIn(app);
+    writeHook(app, LOCAL, { command: "./node_modules/.bin/maddox hook claude-code --insist" });
+    const old = actionFor(app, LOCAL);
+    assert.equal(old?.kind, "skip");
+    assert.match(old?.summary ?? "", /fails when Claude Code works in a subfolder/);
+    assert.ok(old?.summary.includes(JSON.stringify([join(app, CLI_IN), "hook", "claude-code", "--insist"])));
+    writeHook(app, LOCAL, { command: "npx -y maddox-engine hook claude-code" });
+    assert.match(actionFor(app, LOCAL)?.summary ?? "", /goes through npx/);
+    // An entry in the shared file is never told to use a path that only exists on one machine.
+    writeHook(app, SHARED, { command: "./node_modules/.bin/maddox hook claude-code" });
+    rmSync(join(app, LOCAL));
+    assert.ok(actionFor(app, LOCAL)?.summary.includes(`["\${CLAUDE_PROJECT_DIR}/${CLI_IN}","hook","claude-code"]`));
+    rmSync(join(app, SHARED));
+    writeHook(app, LOCAL, { command: "node", args: ["/moved/away/node_modules/maddox-engine/dist/cli.js", "hook", "claude-code"] });
+    assert.match(actionFor(app, LOCAL)?.summary ?? "", /does not exist/);
   }));

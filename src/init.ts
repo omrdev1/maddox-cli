@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { homedir } from "node:os";
 import { stdin as input, stdout as output } from "node:process";
@@ -122,6 +122,9 @@ function detectSourceDir(root: string, themeRel: string | null): string {
   return ".";
 }
 
+/** The script behind the `maddox` command, inside the folder it is installed in. */
+const CLI_SCRIPT = "node_modules/maddox-engine/dist/cli.js";
+
 /** `start` and the folders above it, up to the repository root. Never the home folder, unless init runs in it. */
 function projectDirs(start: string): string[] {
   const dirs = [start];
@@ -140,7 +143,7 @@ function projectDirs(start: string): string[] {
  */
 function findInstall(root: string): string | null {
   const has = (dir: string) =>
-    existsSync(join(dir, "node_modules", ".bin", "maddox")) && existsSync(join(dir, "node_modules", "maddox-engine", "dist", "cli.js"));
+    existsSync(join(dir, "node_modules", ".bin", "maddox")) && existsSync(join(dir, CLI_SCRIPT));
   return projectDirs(root).find(has) ?? null;
 }
 
@@ -202,32 +205,80 @@ function planConfigFile(root: string, themeRel: string, sourceRel: string, tailw
   };
 }
 
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  Boolean(value) && typeof value === "object" && !Array.isArray(value);
+
+/** A command and its arguments as one line, for spotting Maddox in entries written in either form. */
+const commandLine = (entry: Record<string, unknown>) =>
+  [entry.command, ...(Array.isArray(entry.args) ? entry.args : [])].filter((part) => typeof part === "string").join(" ");
+
+/** The Maddox PostToolUse hook in a Claude Code settings file, if it has one. */
+function findClaudeHook(settingsPath: string): Record<string, unknown> | undefined {
+  try {
+    const groups: unknown = JSON.parse(readFileSync(settingsPath, "utf8"))?.hooks?.PostToolUse;
+    return (Array.isArray(groups) ? groups : [])
+      .flatMap((group: unknown): unknown[] => (isObject(group) && Array.isArray(group.hooks) ? group.hooks : []))
+      .filter(isObject)
+      .find((hook) => commandLine(hook).includes("hook claude-code"));
+  } catch {
+    return undefined;
+  }
+}
+
+/** Why an existing entry's path to the installed copy fails, or null when nothing looks wrong. */
+function brokenPath(entry: Record<string, unknown>, root: string, relativeWorks: boolean): string | null {
+  const paths = [entry.command, ...(Array.isArray(entry.args) ? entry.args : [])];
+  for (const part of paths) {
+    const path = typeof part === "string" ? /^(?:\.\.?\/)*node_modules\/\S+/.exec(part)?.[0] ?? (isAbsolute(part) ? part : null) : null;
+    if (!path || !path.includes("node_modules")) continue;
+    if (!relativeWorks && !isAbsolute(path)) return "its path is relative, so it fails when Claude Code works in a subfolder";
+    if (!existsSync(resolve(root, path))) return `it points to ${path}, which does not exist`;
+  }
+  return null;
+}
+
+/**
+ * The Claude Code hook. It runs `node` on the package's own script with an argument list, the form Claude Code documents
+ * for paths with spaces and for Windows, where the files in node_modules/.bin can't be started directly.
+ */
 function planClaudeHook(root: string, mode: "local" | "shared", install: string | null): PlannedAction {
-  const rel = mode === "shared" ? ".claude/settings.json" : ".claude/settings.local.json";
+  const shared = ".claude/settings.json";
+  const local = ".claude/settings.local.json";
+  const rel = mode === "shared" ? shared : local;
   const full = join(root, rel);
 
   let existing: Record<string, unknown> = {};
   if (existsSync(full)) {
     try {
-      const parsed = JSON.parse(readFileSync(full, "utf8"));
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        existing = parsed as Record<string, unknown>;
-      } else {
-        return { file: rel, kind: "skip", summary: "existing file is not a JSON object (left unchanged)" };
-      }
+      const parsed: unknown = JSON.parse(readFileSync(full, "utf8"));
+      if (!isObject(parsed)) return { file: rel, kind: "skip", summary: "existing file is not a JSON object (left unchanged)" };
+      existing = parsed;
     } catch {
       return { file: rel, kind: "skip", summary: "existing file is not valid JSON (left unchanged)" };
     }
   }
 
-  const hooks = (existing.hooks && typeof existing.hooks === "object" && !Array.isArray(existing.hooks)
-    ? { ...(existing.hooks as Record<string, unknown>) }
-    : {}) as Record<string, unknown>;
-  const postToolUse = Array.isArray(hooks.PostToolUse) ? [...(hooks.PostToolUse as unknown[])] : [];
+  // The local file is personal, and one at the repository root also serves sessions started in a subfolder, where
+  // ${CLAUDE_PROJECT_DIR} is that subfolder. The shared file is only read from its own folder, and can't hold a personal path.
+  const args = (install: string, inShared = mode === "shared") => [
+    inShared
+      ? ["${CLAUDE_PROJECT_DIR}", relative(root, install).replace(/\\/g, "/"), CLI_SCRIPT].filter(Boolean).join("/")
+      : join(install, CLI_SCRIPT),
+    "hook",
+    "claude-code",
+  ];
 
-  const alreadyWired = JSON.stringify(postToolUse).includes("hook claude-code");
-  if (alreadyWired) {
-    return { file: rel, kind: "skip", summary: "Maddox PostToolUse hook already configured" };
+  // Claude Code also reads the local file at the repository root, so a hook there already covers this folder.
+  for (const path of new Set([full, join(root, shared), join(root, local), join(projectDirs(root).at(-1)!, local)])) {
+    const hook = findClaudeHook(path);
+    if (!hook) continue;
+    const where = path === full ? "" : ` in ${path}`;
+    const problem = /\bnpx\b/.test(commandLine(hook)) ? "it goes through npx, which is slow on every edit" : brokenPath(hook, root, false);
+    if (!problem) return { file: rel, kind: "skip", summary: `Maddox PostToolUse hook already configured${where}` };
+    const fix = install
+      ? `Set its "command" to "node" and its "args" to ${JSON.stringify([...args(install, path === join(root, shared)), ...(commandLine(hook).includes("--insist") ? ["--insist"] : [])])}`
+      : `${installAdvice(root)}, then re-run \`npx maddox-engine init\``;
+    return { file: rel, kind: "skip", summary: `Maddox PostToolUse hook already configured${where} (left unchanged), but ${problem}. ${fix}` };
   }
 
   if (!install) {
@@ -238,19 +289,16 @@ function planClaudeHook(root: string, mode: "local" | "shared", install: string 
     };
   }
 
-  const command = `${binPath(root, install)} hook claude-code`;
-  postToolUse.push({
-    matcher: "Edit|Write|MultiEdit",
-    hooks: [{ type: "command", command }],
-  });
-  hooks.PostToolUse = postToolUse;
-
-  const updated = { ...existing, hooks };
+  const hooks = isObject(existing.hooks) ? { ...existing.hooks } : {};
+  hooks.PostToolUse = [
+    ...(Array.isArray(hooks.PostToolUse) ? hooks.PostToolUse : []),
+    { matcher: "Edit|Write|MultiEdit", hooks: [{ type: "command", command: "node", args: args(install) }] },
+  ];
   return {
     file: rel,
     kind: existsSync(full) ? "update" : "create",
-    summary: `add Claude Code PostToolUse hook (${command})`,
-    content: JSON.stringify(updated, null, 2) + "\n",
+    summary: `add Claude Code PostToolUse hook (node ${args(install).join(" ")})`,
+    content: JSON.stringify({ ...existing, hooks }, null, 2) + "\n",
   };
 }
 
