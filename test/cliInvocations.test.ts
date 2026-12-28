@@ -79,6 +79,21 @@ test("./check scans a folder named check; mcp and init subcommands respond to --
     assert.match(initHelp.out, /--dry-run/);
   }));
 
+test("mcp --prefer-local hands over to the copy installed in the project, wherever node finds it", () =>
+  withProject(null, (dir) => {
+    const pkg = join(dir, "node_modules", "maddox-engine");
+    mkdirSync(join(pkg, "dist"), { recursive: true });
+    writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "maddox-engine", type: "module", exports: { "./package.json": "./package.json" } }));
+    writeFileSync(join(pkg, "dist", "cli.js"), 'console.log("installed copy", process.argv.slice(2).join(" "));');
+    assert.equal(run(dir, ["mcp", "--prefer-local"]).out.trim(), "installed copy mcp --prefer-local");
+    // From an app folder in a workspace, where npm keeps the package in the repository root.
+    assert.equal(run(join(dir, "app"), ["mcp", "--prefer-local"]).out.trim(), "installed copy mcp --prefer-local");
+    // Without the flag, or with no installed copy, this version serves. Its stdin is closed here, so it just stops.
+    assert.doesNotMatch(run(dir, ["mcp"]).out, /installed copy/);
+    rmSync(join(dir, "node_modules"), { recursive: true });
+    assert.equal(run(dir, ["mcp", "--prefer-local"]).code, 0);
+  }));
+
 test("--help and --version never scan, even with a config present", () =>
   withProject({ theme: "app/theme.css", source: "app" }, (dir) => {
     const help = run(dir, ["--help"]);

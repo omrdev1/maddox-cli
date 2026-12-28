@@ -1,7 +1,8 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, relative, resolve } from "node:path";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
+import { homedir } from "node:os";
 import { stdin as input, stdout as output } from "node:process";
 import { CONFIG_FILE, resolveInside } from "./config.js";
 import { hasComparableTokens, parseThemeCss } from "./groundTruth.js";
@@ -58,6 +59,8 @@ export interface InitResult {
   theme: string | null;
   source: string;
   dryRun: boolean;
+  /** Set when Maddox is not installed in the project: how to install it, which is better than the pinned npx commands. */
+  installFirst?: string;
   actions: PlannedAction[];
   /** True when strict checking was turned on without being asked for, so the output says so. */
   strictByDefault?: boolean;
@@ -121,19 +124,50 @@ function detectSourceDir(root: string, themeRel: string | null): string {
   return ".";
 }
 
-function hasLocalBinary(root: string): boolean {
-  if (existsSync(join(root, "node_modules", ".bin", "maddox"))) return true;
-  const pkgPath = join(root, "package.json");
-  if (!existsSync(pkgPath)) return false;
-  try {
-    const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as {
-      dependencies?: Record<string, string>;
-      devDependencies?: Record<string, string>;
-    };
-    return Boolean(pkg.dependencies?.["maddox-engine"] || pkg.devDependencies?.["maddox-engine"]);
-  } catch {
-    return false;
+/** The script behind the `maddox` command, inside the folder it is installed in. */
+const CLI_SCRIPT = "node_modules/maddox-engine/dist/cli.js";
+
+/** `start` and the folders above it, up to the repository root. Never the home folder, unless init runs in it. */
+function projectDirs(start: string): string[] {
+  const dirs = [start];
+  for (let dir = start; !existsSync(join(dir, ".git")); ) {
+    const parent = dirname(dir);
+    if (parent === dir || parent === homedir()) break;
+    dirs.push(parent);
+    dir = parent;
   }
+  return dirs;
+}
+
+/**
+ * The folder whose node_modules really holds maddox-engine, or null. In an npm workspace that is the repository root,
+ * not the package that lists it, so a package.json entry alone proves nothing.
+ */
+function findInstall(root: string): string | null {
+  const has = (dir: string) =>
+    existsSync(join(dir, "node_modules", ".bin", "maddox")) && existsSync(join(dir, CLI_SCRIPT));
+  return projectDirs(root).find(has) ?? null;
+}
+
+/** The binary in `install`, as a relative path that works from `from`. */
+function binPath(from: string, install: string): string {
+  const up = relative(from, install).replace(/\\/g, "/");
+  return `${up === "" ? "." : up.startsWith("..") ? up : `./${up}`}/node_modules/.bin/maddox`;
+}
+
+/** What to run to get a local copy: a plain install when package.json already lists it. */
+function installAdvice(root: string): string {
+  const pm = projectDirs(root).some((dir) => existsSync(join(dir, "pnpm-lock.yaml"))) ? "pnpm" : "npm";
+  let listed = false;
+  try {
+    const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as Record<string, Record<string, string> | undefined>;
+    listed = Boolean(pkg.dependencies?.["maddox-engine"] || pkg.devDependencies?.["maddox-engine"]);
+  } catch {
+    // No readable package.json: nothing is listed.
+  }
+  return listed
+    ? `maddox-engine is in package.json but not installed. Run \`${pm} install\``
+    : `maddox-engine is not installed in this project. Run \`${pm === "pnpm" ? "pnpm add -D" : "npm install -D"} maddox-engine\``;
 }
 
 /** The check reads Tailwind v4's palette, so it is only turned on for a theme with an `@theme` block. */
@@ -173,65 +207,129 @@ function planConfigFile(root: string, themeRel: string, sourceRel: string, tailw
   };
 }
 
-function planClaudeHook(root: string, mode: "local" | "shared", localBin: boolean): PlannedAction {
-  const rel = mode === "shared" ? ".claude/settings.json" : ".claude/settings.local.json";
+/** This package's own version: what the npx commands init writes are pinned to. */
+const VERSION = (JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string }).version;
+const PINNED = `maddox-engine@${VERSION}`;
+
+/** Compares exact versions: negative when `a` is older. Null when either is not one (`latest`, `^0.15.0`, or none). */
+function compareVersions(a: string | undefined, b: string): number | null {
+  const [x, y] = [a, b].map((v) => /^(\d+)\.(\d+)\.(\d+)(?:-\S+)?$/.exec(v ?? "")?.slice(1).map(Number));
+  if (!x || !y) return null;
+  return x[0] - y[0] || x[1] - y[1] || x[2] - y[2];
+}
+
+/** What is wrong with the version an existing npx command asks for, or null. */
+function versionProblem(line: string): string | null {
+  const spec = /(?:^|[\s"'])maddox-engine(?:@([^\s"']+))?(?=[\s"']|$)/.exec(line);
+  if (!spec) return null;
+  const order = compareVersions(spec[1], VERSION);
+  if (order === null) return "it is not pinned to an exact version";
+  return order < 0 ? `it is pinned to ${spec[1]}, which is older than this ${VERSION}` : null;
+}
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  Boolean(value) && typeof value === "object" && !Array.isArray(value);
+
+/** A command and its arguments as one line, for spotting Maddox in entries written in either form. */
+const commandLine = (entry: Record<string, unknown>) =>
+  [entry.command, ...(Array.isArray(entry.args) ? entry.args : [])].filter((part) => typeof part === "string").join(" ");
+
+/** The Maddox PostToolUse hook in a Claude Code settings file, if it has one. */
+function findClaudeHook(settingsPath: string): Record<string, unknown> | undefined {
+  try {
+    const groups: unknown = JSON.parse(readFileSync(settingsPath, "utf8"))?.hooks?.PostToolUse;
+    return (Array.isArray(groups) ? groups : [])
+      .flatMap((group: unknown): unknown[] => (isObject(group) && Array.isArray(group.hooks) ? group.hooks : []))
+      .filter(isObject)
+      .find((hook) => commandLine(hook).includes("hook claude-code"));
+  } catch {
+    return undefined;
+  }
+}
+
+/** Why an existing entry's path to the installed copy fails, or null when nothing looks wrong. */
+function brokenPath(entry: Record<string, unknown>, root: string, relativeWorks: boolean): string | null {
+  const paths = [entry.command, ...(Array.isArray(entry.args) ? entry.args : [])];
+  for (const part of paths) {
+    const path = typeof part === "string" ? /^(?:\.\.?\/)*node_modules\/\S+/.exec(part)?.[0] ?? (isAbsolute(part) ? part : null) : null;
+    if (!path || !path.includes("node_modules")) continue;
+    if (!relativeWorks && !isAbsolute(path)) return "its path is relative, so it fails when Claude Code works in a subfolder";
+    if (!existsSync(resolve(root, path))) return `it points to ${path}, which does not exist`;
+  }
+  return null;
+}
+
+/**
+ * The Claude Code hook. It runs `node` on the package's own script with an argument list, the form Claude Code documents
+ * for paths with spaces and for Windows, where the files in node_modules/.bin can't be started directly.
+ */
+function planClaudeHook(root: string, mode: "local" | "shared", install: string | null): PlannedAction {
+  const shared = ".claude/settings.json";
+  const local = ".claude/settings.local.json";
+  const rel = mode === "shared" ? shared : local;
   const full = join(root, rel);
 
   let existing: Record<string, unknown> = {};
   if (existsSync(full)) {
     try {
-      const parsed = JSON.parse(readFileSync(full, "utf8"));
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        existing = parsed as Record<string, unknown>;
-      } else {
-        return { file: rel, kind: "skip", summary: "existing file is not a JSON object (left unchanged)" };
-      }
+      const parsed: unknown = JSON.parse(readFileSync(full, "utf8"));
+      if (!isObject(parsed)) return { file: rel, kind: "skip", summary: "existing file is not a JSON object (left unchanged)" };
+      existing = parsed;
     } catch {
       return { file: rel, kind: "skip", summary: "existing file is not valid JSON (left unchanged)" };
     }
   }
 
-  const hooks = (existing.hooks && typeof existing.hooks === "object" && !Array.isArray(existing.hooks)
-    ? { ...(existing.hooks as Record<string, unknown>) }
-    : {}) as Record<string, unknown>;
-  const postToolUse = Array.isArray(hooks.PostToolUse) ? [...(hooks.PostToolUse as unknown[])] : [];
+  // The local file is personal, and one at the repository root also serves sessions started in a subfolder, where
+  // ${CLAUDE_PROJECT_DIR} is that subfolder. The shared file is only read from its own folder, and can't hold a personal path.
+  const args = (install: string, inShared = mode === "shared") => [
+    inShared
+      ? ["${CLAUDE_PROJECT_DIR}", relative(root, install).replace(/\\/g, "/"), CLI_SCRIPT].filter(Boolean).join("/")
+      : join(install, CLI_SCRIPT),
+    "hook",
+    "claude-code",
+  ];
 
-  const alreadyWired = JSON.stringify(postToolUse).includes("hook claude-code");
-  if (alreadyWired) {
-    return { file: rel, kind: "skip", summary: "Maddox PostToolUse hook already configured" };
+  // Claude Code also reads the local file at the repository root, so a hook there already covers this folder.
+  for (const path of new Set([full, join(root, shared), join(root, local), join(projectDirs(root).at(-1)!, local)])) {
+    const hook = findClaudeHook(path);
+    if (!hook) continue;
+    const where = path === full ? "" : ` in ${path}`;
+    const problem = /\bnpx\b/.test(commandLine(hook)) ? "it goes through npx, which is slow on every edit" : brokenPath(hook, root, false);
+    if (!problem) return { file: rel, kind: "skip", summary: `Maddox PostToolUse hook already configured${where}` };
+    const fix = install
+      ? `Set its "command" to "node" and its "args" to ${JSON.stringify([...args(install, path === join(root, shared)), ...(commandLine(hook).includes("--insist") ? ["--insist"] : [])])}`
+      : `${installAdvice(root)}, then re-run \`npx maddox-engine init\``;
+    return { file: rel, kind: "skip", summary: `Maddox PostToolUse hook already configured${where} (left unchanged), but ${problem}. ${fix}` };
   }
 
-  if (!localBin) {
+  if (!install) {
     return {
       file: rel,
       kind: "skip",
-      summary:
-        "maddox-engine is not installed locally (skipped to avoid slow npx runs on every edit). Run `npm install -D maddox-engine`, then re-run `npx maddox-engine init`.",
+      summary: `${installAdvice(root)}, then re-run \`npx maddox-engine init\` (skipped to avoid slow npx runs on every edit)`,
     };
   }
 
-  const command = "./node_modules/.bin/maddox hook claude-code";
-  postToolUse.push({
-    matcher: "Edit|Write|MultiEdit",
-    hooks: [{ type: "command", command }],
-  });
-  hooks.PostToolUse = postToolUse;
-
-  const updated = { ...existing, hooks };
+  const hooks = isObject(existing.hooks) ? { ...existing.hooks } : {};
+  hooks.PostToolUse = [
+    ...(Array.isArray(hooks.PostToolUse) ? hooks.PostToolUse : []),
+    { matcher: "Edit|Write|MultiEdit", hooks: [{ type: "command", command: "node", args: args(install) }] },
+  ];
   return {
     file: rel,
     kind: existsSync(full) ? "update" : "create",
-    summary: `add Claude Code PostToolUse hook (${command})`,
-    content: JSON.stringify(updated, null, 2) + "\n",
+    summary: `add Claude Code PostToolUse hook (node ${args(install).join(" ")})`,
+    content: JSON.stringify({ ...existing, hooks }, null, 2) + "\n",
   };
 }
 
-function planMcpConfig(root: string, localBin: boolean): PlannedAction {
+function planMcpConfig(root: string, install: string | null): PlannedAction {
   const rel = ".mcp.json";
   const full = join(root, rel);
-  const serverEntry = localBin
-    ? { command: "./node_modules/.bin/maddox", args: ["mcp"] }
-    : { command: "npx", args: ["-y", "maddox-engine", "mcp"] };
+  const serverEntry = install
+    ? { command: binPath(root, install), args: ["mcp"] }
+    : { command: "npx", args: ["-y", PINNED, "mcp", "--prefer-local"] };
 
   let existing: Record<string, unknown> = {};
   if (existsSync(full)) {
@@ -252,7 +350,19 @@ function planMcpConfig(root: string, localBin: boolean): PlannedAction {
     : {}) as Record<string, unknown>;
 
   if (mcpServers.maddox !== undefined) {
-    return { file: rel, kind: "skip", summary: "maddox MCP server already configured" };
+    const entry = isObject(mcpServers.maddox) ? mcpServers.maddox : {};
+    const line = commandLine(entry);
+    const viaNpx = /(?:^|\s)maddox-engine(?:@\S+)?(?=\s|$)/.test(line);
+    const problem = !viaNpx
+      ? brokenPath(entry, root, true)
+      : install
+        ? line.includes("--prefer-local") ? null : "it goes through npx instead of straight to the installed copy"
+        : versionProblem(line);
+    return {
+      file: rel,
+      kind: "skip",
+      summary: `maddox MCP server already configured${problem ? ` (left unchanged), but ${problem}. Change its command and args to ${JSON.stringify(serverEntry)}` : ""}`,
+    };
   }
 
   mcpServers.maddox = serverEntry;
@@ -268,6 +378,13 @@ function planMcpConfig(root: string, localBin: boolean): PlannedAction {
 const PRE_COMMIT_START = "# >>> maddox pre-commit (added by maddox init) >>>";
 const PRE_COMMIT_END = "# <<< maddox pre-commit <<<";
 
+const LOCAL_BIN = "./node_modules/.bin/maddox";
+// Every line init has ever put between its markers. Anything else there was edited by someone, and is left alone.
+const WRITTEN_BY_INIT =
+  /^(?:\.\/node_modules\/\.bin\/maddox hook pre-commit|npx -y maddox-engine(?:@\S+)? hook pre-commit|if \[ -x \.\/node_modules\/\.bin\/maddox \]; then \.\/node_modules\/\.bin\/maddox hook pre-commit; else npx -y maddox-engine@\S+ hook pre-commit; fi) \|\| exit 1$/;
+
+const shellQuote = (path: string) => (/^[\w./@-]+$/.test(path) ? path : `'${path.replace(/'/g, "'\\''")}'`);
+
 function gitOut(args: string[], cwd: string): string | null {
   try {
     return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || null;
@@ -281,16 +398,21 @@ function gitOut(args: string[], cwd: string): string | null {
  * `core.hooksPath` (Husky and similar) and no hook of the user's own that this could break. Everywhere else it
  * says what to add by hand and leaves the files alone. Returns null when there is no git repository at all.
  */
-function planPreCommitHook(root: string, localBin: boolean): PlannedAction | null {
+function planPreCommitHook(root: string, install: string | null): PlannedAction | null {
   const rel = ".git/hooks/pre-commit";
-  const command = localBin ? "./node_modules/.bin/maddox hook pre-commit" : "npx -y maddox-engine hook pre-commit";
+  // Git runs hooks from the top of the repository, so the path starts there. Git also resolves symlinks in that folder.
+  const commandFrom = (top: string) =>
+    install
+      ? `${shellQuote(binPath(realpathSync(top), realpathSync(install)))} hook pre-commit`
+      : `if [ -x ${LOCAL_BIN} ]; then ${LOCAL_BIN} hook pre-commit; else npx -y ${PINNED} hook pre-commit; fi`;
+  const command = commandFrom(root);
   const byHand = `add \`${command}\` to your pre-commit hook`;
 
   const dotGit = join(root, ".git");
   if (!existsSync(dotGit)) {
     const top = gitOut(["rev-parse", "--show-toplevel"], root);
     if (!top) return null;
-    return { file: rel, kind: "skip", summary: `this folder is inside a git repository rooted at ${top}; ${byHand} there` };
+    return { file: rel, kind: "skip", summary: `this folder is inside a git repository rooted at ${top}; add \`${commandFrom(top)}\` to your pre-commit hook there` };
   }
   if (!statSync(dotGit).isDirectory()) {
     return { file: rel, kind: "skip", summary: `this is a git worktree or submodule (hooks are shared); ${byHand}` };
@@ -313,8 +435,31 @@ function planPreCommitHook(root: string, localBin: boolean): PlannedAction | nul
   }
 
   const existing = readFileSync(full, "utf8");
-  if (existing.includes(PRE_COMMIT_START) || /maddox(-engine)?\s+hook\s+pre-commit/.test(existing)) {
-    return { file: rel, kind: "skip", summary: "Maddox pre-commit hook already installed" };
+  const start = existing.indexOf(PRE_COMMIT_START);
+  if (start !== -1) {
+    const bodyStart = start + PRE_COMMIT_START.length + 1;
+    const end = existing.indexOf(PRE_COMMIT_END, bodyStart);
+    const current = end === -1 ? "" : existing.slice(bodyStart, end).trimEnd();
+    if (current === `${command} || exit 1`) return { file: rel, kind: "skip", summary: "Maddox pre-commit hook already installed" };
+    if (!WRITTEN_BY_INIT.test(current)) {
+      return { file: rel, kind: "skip", summary: `the Maddox block in your pre-commit hook was edited (left unchanged). The current line is \`${command} || exit 1\`` };
+    }
+    const pinned = /maddox-engine@(\S+)/.exec(current)?.[1];
+    if (!install && (compareVersions(pinned, VERSION) ?? 0) > 0) {
+      return { file: rel, kind: "skip", summary: `Maddox pre-commit hook already installed, pinned to ${pinned}, which is newer than this ${VERSION}` };
+    }
+    return {
+      file: rel,
+      kind: "update",
+      summary: `refresh the Maddox block, nothing else in the file:\n             - ${current}\n             + ${command} || exit 1`,
+      content: `${existing.slice(0, bodyStart)}${command} || exit 1\n${existing.slice(end)}`,
+    };
+  }
+  const own = /^.*\bmaddox(?:-engine(?:@[^\s"']+)?)?["']?\s+hook\s+pre-commit.*$/m.exec(existing)?.[0];
+  if (own !== undefined) {
+    const problem = versionProblem(own);
+    const fix = install ? `Change it to \`${command}\`` : `Change it to use \`${PINNED}\``;
+    return { file: rel, kind: "skip", summary: `Maddox pre-commit hook already installed${problem ? ` in a line of your own (left unchanged), but ${problem}. ${fix}` : ""}` };
   }
   const firstLine = existing.split("\n", 1)[0] ?? "";
   const isShell = !firstLine.startsWith("#!") || /\b(ba|z)?sh\b/.test(firstLine);
@@ -376,7 +521,7 @@ export function planInit(options: InitOptions): InitResult {
     return { root, theme: null, source, dryRun: Boolean(options.dryRun), actions };
   }
 
-  const localBin = hasLocalBinary(root);
+  const install = findInstall(root);
   const strict = options.tailwindDefaults === undefined && isTailwindTheme(root, theme);
   const config = planConfigFile(root, theme, source, strict ? "flag" : options.tailwindDefaults);
   actions.push(config);
@@ -384,11 +529,11 @@ export function planInit(options: InitOptions): InitResult {
 
   const claudeMode = options.claudeSettings ?? "local";
   if (claudeMode !== "skip") {
-    actions.push(planClaudeHook(root, claudeMode, localBin));
+    actions.push(planClaudeHook(root, claudeMode, install));
   }
 
   if (options.mcp !== false) {
-    actions.push(planMcpConfig(root, localBin));
+    actions.push(planMcpConfig(root, install));
   }
 
   const rulesMode = options.rules ?? detectDefaultRulesTarget(root);
@@ -397,11 +542,11 @@ export function planInit(options: InitOptions): InitResult {
   }
 
   if (options.preCommit !== false) {
-    const preCommit = planPreCommitHook(root, localBin);
+    const preCommit = planPreCommitHook(root, install);
     if (preCommit) actions.push(preCommit);
   }
 
-  return { root, theme, source, dryRun: Boolean(options.dryRun), actions, strictByDefault };
+  return { root, theme, source, dryRun: Boolean(options.dryRun), actions, strictByDefault, ...(install ? {} : { installFirst: installAdvice(root) }) };
 }
 
 export function applyInit(result: InitResult): void {
@@ -424,6 +569,12 @@ export function formatInitPlan(result: InitResult): string {
   }
   const header = result.dryRun ? "Maddox init (dry run — no files written):" : "Maddox init:";
   const lines = [header];
+  if (result.installFirst) {
+    lines.push(
+      `  Recommended first: ${result.installFirst}, then \`npx maddox-engine init\` again. Your lockfile then fixes every version, ` +
+        `and the Claude Code hook can be added. Otherwise the commands below run ${PINNED} through npx.`
+    );
+  }
   for (const a of result.actions) {
     const tag = a.kind === "create" ? "[create]" : a.kind === "update" ? "[update]" : "[skip]  ";
     lines.push(`  ${tag} ${a.file} — ${a.summary}`);

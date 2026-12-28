@@ -53,7 +53,7 @@ test("source defaults to the project root and project to the folder name", () =>
 
 test("loadConfig rejects unknown keys, wrong types, missing theme and invalid JSON with a clear message", () => {
   const cases: [unknown, RegExp][] = [
-    [{ theme: "theme.css", them: "x" }, /Unknown key "them"/],
+    [{ theme: "theme.css", them: "x" }, /Unknown key "them"[^]*update maddox-engine[^]*npx maddox-engine@latest init/],
     [{ theme: 3 }, /"theme" must be a string/],
     [{}, /"theme" is required/],
     [{ theme: "theme.css", exclude: "legacy" }, /"exclude" must be a list of strings/],
