@@ -76,7 +76,7 @@ export function loadConfig(configPath: string): MaddoxConfig {
   }
   const body = raw as Record<string, unknown>;
   for (const key of Object.keys(body)) {
-    if (!KNOWN_KEYS.has(key)) throw new ConfigError(`Unknown key "${key}" in ${CONFIG_FILE}. Allowed: ${[...KNOWN_KEYS].join(", ")}.`);
+    if (!KNOWN_KEYS.has(key)) throw new ConfigError(`Unknown key "${key}" in ${CONFIG_FILE}. Allowed: ${[...KNOWN_KEYS].join(", ")}. If a newer Maddox added it, update maddox-engine in this project, or run \`npx maddox-engine@latest init\` again to refresh a pinned version.`);
   }
   if (body.theme === undefined) throw new ConfigError(`"theme" is required in ${CONFIG_FILE}: the CSS file with your @theme tokens.`);
 

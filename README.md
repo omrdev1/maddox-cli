@@ -143,8 +143,10 @@ Checks staged files against `maddox.config.json` and exits `1` when a commit add
 
 ```bash
 #!/bin/sh
-npx maddox-engine hook pre-commit
+./node_modules/.bin/maddox hook pre-commit
 ```
+
+Without an installed copy, use `npx -y maddox-engine@<version> hook pre-commit` with an exact version, so a new release never runs on your commits until you choose it.
 
 `maddox init` offers to install this hook for you (see below). It only writes a hook where that is safe: a normal repository, no `core.hooksPath` (Husky and similar), and no hook of your own it could break. Otherwise it tells you the one line to add. Pass `--no-pre-commit` to skip it.
 
@@ -153,7 +155,7 @@ npx maddox-engine hook pre-commit
 Install `maddox-engine` as a dev dependency, then run `maddox init` in your project root to detect your `@theme` or `:root` CSS file, write `maddox.config.json`, wire the fast local Claude Code `PostToolUse` hook (`.claude/settings.local.json` or `.claude/settings.json`), add the Maddox MCP server to `.mcp.json`, and optionally append a short design-token rules snippet to `CLAUDE.md`, `AGENTS.md`, or `.cursor/rules/maddox.mdc`:
 
 ```bash
-npm install -D maddox-engine          # local install (~60ms hook, zero network calls)
+npm install -D maddox-engine          # recommended first: your lockfile fixes the version
 npx maddox-engine init --dry-run      # preview exact changes first
 npx maddox-engine init                # interactive setup (never overwrites existing entries)
 ```
@@ -166,7 +168,7 @@ If `maddox-engine` is not installed locally, `maddox init` skips wiring the Clau
 
 **Workspaces.** Run `init` in the app's own folder. npm puts the binary in the repository root and pnpm keeps it in the app, so `init` looks in both and only writes a path that exists. If `maddox-engine` is in `package.json` but not installed yet, it asks you to install first.
 
-In a git repository it also offers the [git pre-commit hook](#git-pre-commit): it creates `.git/hooks/pre-commit`, or adds a marked block to a shell hook you already have, and running `init` again changes nothing. It leaves your hooks alone when `core.hooksPath` is set (Husky and similar), in a git worktree, or when the repository root is above the project folder, and prints the one line to add instead. Without a local install the hook runs through `npx`, which adds about half a second to each commit. `--no-pre-commit` skips it.
+In a git repository it also offers the [git pre-commit hook](#git-pre-commit): it creates `.git/hooks/pre-commit`, or adds a marked block to a shell hook you already have, and running `init` again changes nothing. It leaves your hooks alone when `core.hooksPath` is set (Husky and similar), in a git worktree, or when the repository root is above the project folder, and prints the one line to add instead. Without an installed copy the hook runs `npx` with the exact version of Maddox that ran `init`, which is slower on each commit, and it switches to an installed copy as soon as there is one. Running `init` again refreshes that version inside the marked block and nothing else; `--dry-run` shows the old and new line. A hook line you added yourself is never changed: `init` tells you when it is unpinned or older. `--no-pre-commit` skips it.
 
 #### MCP server (Claude Code, Cursor, Windsurf, Codex, Antigravity)
 
@@ -176,12 +178,14 @@ In a git repository it also offers the [git pre-commit hook](#git-pre-commit): i
 {
   "mcpServers": {
     "maddox": {
-      "command": "npx",
-      "args": ["-y", "maddox-engine", "mcp"]
+      "command": "./node_modules/.bin/maddox",
+      "args": ["mcp"]
     }
   }
 }
 ```
+
+Without an installed copy, `init` writes `npx` with its own exact version: `"args": ["-y", "maddox-engine@<version>", "mcp", "--prefer-local"]`. `--prefer-local` hands over to a copy you install in the project later. An entry you already have is never changed; if it is unpinned or older, `init` prints what to change.
 
 Tools exposed (100% local, zero network calls; the first five are read-only):
 - `get_design_tokens` — lists project color, font-size, spacing, and motion tokens from `maddox.config.json`.

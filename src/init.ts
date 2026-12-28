@@ -59,6 +59,8 @@ export interface InitResult {
   theme: string | null;
   source: string;
   dryRun: boolean;
+  /** Set when Maddox is not installed in the project: how to install it, which is better than the pinned npx commands. */
+  installFirst?: string;
   actions: PlannedAction[];
   /** True when strict checking was turned on without being asked for, so the output says so. */
   strictByDefault?: boolean;
@@ -205,6 +207,26 @@ function planConfigFile(root: string, themeRel: string, sourceRel: string, tailw
   };
 }
 
+/** This package's own version: what the npx commands init writes are pinned to. */
+const VERSION = (JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string }).version;
+const PINNED = `maddox-engine@${VERSION}`;
+
+/** Compares exact versions: negative when `a` is older. Null when either is not one (`latest`, `^0.15.0`, or none). */
+function compareVersions(a: string | undefined, b: string): number | null {
+  const [x, y] = [a, b].map((v) => /^(\d+)\.(\d+)\.(\d+)(?:-\S+)?$/.exec(v ?? "")?.slice(1).map(Number));
+  if (!x || !y) return null;
+  return x[0] - y[0] || x[1] - y[1] || x[2] - y[2];
+}
+
+/** What is wrong with the version an existing npx command asks for, or null. */
+function versionProblem(line: string): string | null {
+  const spec = /(?:^|[\s"'])maddox-engine(?:@([^\s"']+))?(?=[\s"']|$)/.exec(line);
+  if (!spec) return null;
+  const order = compareVersions(spec[1], VERSION);
+  if (order === null) return "it is not pinned to an exact version";
+  return order < 0 ? `it is pinned to ${spec[1]}, which is older than this ${VERSION}` : null;
+}
+
 const isObject = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === "object" && !Array.isArray(value);
 
@@ -307,7 +329,7 @@ function planMcpConfig(root: string, install: string | null): PlannedAction {
   const full = join(root, rel);
   const serverEntry = install
     ? { command: binPath(root, install), args: ["mcp"] }
-    : { command: "npx", args: ["-y", "maddox-engine", "mcp"] };
+    : { command: "npx", args: ["-y", PINNED, "mcp", "--prefer-local"] };
 
   let existing: Record<string, unknown> = {};
   if (existsSync(full)) {
@@ -328,7 +350,19 @@ function planMcpConfig(root: string, install: string | null): PlannedAction {
     : {}) as Record<string, unknown>;
 
   if (mcpServers.maddox !== undefined) {
-    return { file: rel, kind: "skip", summary: "maddox MCP server already configured" };
+    const entry = isObject(mcpServers.maddox) ? mcpServers.maddox : {};
+    const line = commandLine(entry);
+    const viaNpx = /(?:^|\s)maddox-engine(?:@\S+)?(?=\s|$)/.test(line);
+    const problem = !viaNpx
+      ? brokenPath(entry, root, true)
+      : install
+        ? line.includes("--prefer-local") ? null : "it goes through npx instead of straight to the installed copy"
+        : versionProblem(line);
+    return {
+      file: rel,
+      kind: "skip",
+      summary: `maddox MCP server already configured${problem ? ` (left unchanged), but ${problem}. Change its command and args to ${JSON.stringify(serverEntry)}` : ""}`,
+    };
   }
 
   mcpServers.maddox = serverEntry;
@@ -343,6 +377,11 @@ function planMcpConfig(root: string, install: string | null): PlannedAction {
 
 const PRE_COMMIT_START = "# >>> maddox pre-commit (added by maddox init) >>>";
 const PRE_COMMIT_END = "# <<< maddox pre-commit <<<";
+
+const LOCAL_BIN = "./node_modules/.bin/maddox";
+// Every line init has ever put between its markers. Anything else there was edited by someone, and is left alone.
+const WRITTEN_BY_INIT =
+  /^(?:\.\/node_modules\/\.bin\/maddox hook pre-commit|npx -y maddox-engine(?:@\S+)? hook pre-commit|if \[ -x \.\/node_modules\/\.bin\/maddox \]; then \.\/node_modules\/\.bin\/maddox hook pre-commit; else npx -y maddox-engine@\S+ hook pre-commit; fi) \|\| exit 1$/;
 
 const shellQuote = (path: string) => (/^[\w./@-]+$/.test(path) ? path : `'${path.replace(/'/g, "'\\''")}'`);
 
@@ -363,7 +402,9 @@ function planPreCommitHook(root: string, install: string | null): PlannedAction 
   const rel = ".git/hooks/pre-commit";
   // Git runs hooks from the top of the repository, so the path starts there. Git also resolves symlinks in that folder.
   const commandFrom = (top: string) =>
-    install ? `${shellQuote(binPath(realpathSync(top), realpathSync(install)))} hook pre-commit` : "npx -y maddox-engine hook pre-commit";
+    install
+      ? `${shellQuote(binPath(realpathSync(top), realpathSync(install)))} hook pre-commit`
+      : `if [ -x ${LOCAL_BIN} ]; then ${LOCAL_BIN} hook pre-commit; else npx -y ${PINNED} hook pre-commit; fi`;
   const command = commandFrom(root);
   const byHand = `add \`${command}\` to your pre-commit hook`;
 
@@ -394,8 +435,31 @@ function planPreCommitHook(root: string, install: string | null): PlannedAction 
   }
 
   const existing = readFileSync(full, "utf8");
-  if (existing.includes(PRE_COMMIT_START) || /maddox(-engine)?\s+hook\s+pre-commit/.test(existing)) {
-    return { file: rel, kind: "skip", summary: "Maddox pre-commit hook already installed" };
+  const start = existing.indexOf(PRE_COMMIT_START);
+  if (start !== -1) {
+    const bodyStart = start + PRE_COMMIT_START.length + 1;
+    const end = existing.indexOf(PRE_COMMIT_END, bodyStart);
+    const current = end === -1 ? "" : existing.slice(bodyStart, end).trimEnd();
+    if (current === `${command} || exit 1`) return { file: rel, kind: "skip", summary: "Maddox pre-commit hook already installed" };
+    if (!WRITTEN_BY_INIT.test(current)) {
+      return { file: rel, kind: "skip", summary: `the Maddox block in your pre-commit hook was edited (left unchanged). The current line is \`${command} || exit 1\`` };
+    }
+    const pinned = /maddox-engine@(\S+)/.exec(current)?.[1];
+    if (!install && (compareVersions(pinned, VERSION) ?? 0) > 0) {
+      return { file: rel, kind: "skip", summary: `Maddox pre-commit hook already installed, pinned to ${pinned}, which is newer than this ${VERSION}` };
+    }
+    return {
+      file: rel,
+      kind: "update",
+      summary: `refresh the Maddox block, nothing else in the file:\n             - ${current}\n             + ${command} || exit 1`,
+      content: `${existing.slice(0, bodyStart)}${command} || exit 1\n${existing.slice(end)}`,
+    };
+  }
+  const own = /^.*\bmaddox(?:-engine(?:@[^\s"']+)?)?["']?\s+hook\s+pre-commit.*$/m.exec(existing)?.[0];
+  if (own !== undefined) {
+    const problem = versionProblem(own);
+    const fix = install ? `Change it to \`${command}\`` : `Change it to use \`${PINNED}\``;
+    return { file: rel, kind: "skip", summary: `Maddox pre-commit hook already installed${problem ? ` in a line of your own (left unchanged), but ${problem}. ${fix}` : ""}` };
   }
   const firstLine = existing.split("\n", 1)[0] ?? "";
   const isShell = !firstLine.startsWith("#!") || /\b(ba|z)?sh\b/.test(firstLine);
@@ -482,7 +546,7 @@ export function planInit(options: InitOptions): InitResult {
     if (preCommit) actions.push(preCommit);
   }
 
-  return { root, theme, source, dryRun: Boolean(options.dryRun), actions, strictByDefault };
+  return { root, theme, source, dryRun: Boolean(options.dryRun), actions, strictByDefault, ...(install ? {} : { installFirst: installAdvice(root) }) };
 }
 
 export function applyInit(result: InitResult): void {
@@ -505,6 +569,12 @@ export function formatInitPlan(result: InitResult): string {
   }
   const header = result.dryRun ? "Maddox init (dry run — no files written):" : "Maddox init:";
   const lines = [header];
+  if (result.installFirst) {
+    lines.push(
+      `  Recommended first: ${result.installFirst}, then \`npx maddox-engine init\` again. Your lockfile then fixes every version, ` +
+        `and the Claude Code hook can be added. Otherwise the commands below run ${PINNED} through npx.`
+    );
+  }
   for (const a of result.actions) {
     const tag = a.kind === "create" ? "[create]" : a.kind === "update" ? "[update]" : "[skip]  ";
     lines.push(`  ${tag} ${a.file} — ${a.summary}`);
