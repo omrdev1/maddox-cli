@@ -218,13 +218,13 @@ Maddox reads your tokens from every `@theme` block (including `@theme inline`) a
 
 With no `@theme` block at all (plain CSS or a Tailwind v3 style setup), the `:root` variables are used as the tokens.
 
-Comments and token definitions (a custom property declaration such as `--color-brand: #123456;`) are not usages. A kind of value is only compared when your theme has tokens of that kind, so a project without font-size tokens gets no font-size findings. Font sizes are compared against font-size tokens (`--text-*` or a name containing `font-size`) when the theme has any, and otherwise against non-excluded length tokens (skipping `--radius*`, `--spacing*`, and similar layout namespaces).
+Comments and token definitions (a custom property declaration such as `--color-brand: #123456;`) are not usages. By default, a kind of value is only compared when your theme has tokens to compare it with, so a project whose theme has no sizes gets no font-size or spacing findings. With [strict checking](#tailwind-default-colours), which `maddox init` turns on for new Tailwind v4 projects, those sizes are compared against Tailwind's own scales instead, so they are reported. Font sizes are compared against font-size tokens (`--text-*` or a name containing `font-size`) when the theme has any, and otherwise against non-excluded length tokens (skipping `--radius*`, `--spacing*`, and similar layout namespaces).
 
 What Maddox reads from `.ts`, `.tsx`, `.js`, `.jsx` and `.css` files (a `tailwind.config.*` defines tokens, so it is skipped):
 
 - **Colors:** hex (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`) and `rgb()`/`rgba()`/`hsl()`/`hsla()`/`oklch()` with literal values, in CSS, JS strings and Tailwind arbitrary classes (`bg-[#123456]`, `shadow-[0_0_0_1px_#123456]`). Token references such as `hsl(var(--primary))` and fully transparent values are not usages.
 - **Font sizes:** CSS `font-size:`, JSX `fontSize: "15px"` or `fontSize: 15` (a number is px, as in React), and Tailwind `text-[15px]`.
-- **Spacing:** `padding`, `margin` and `gap` (every side, CSS or camelCase) in CSS and style objects, and Tailwind `p-[13px]`, `mt-[1.5rem]`, `gap-x-[6px]`, `space-y-[..]`. Spacing is compared against named spacing tokens (`--spacing-4`, `--space-md`, `--gap-sm`); Tailwind v4's bare `--spacing` base is a multiplier, not a step, so it is not used.
+- **Spacing:** `padding`, `margin` and `gap` (every side, CSS or camelCase) in CSS and style objects, and Tailwind `p-[13px]`, `mt-[1.5rem]`, `gap-x-[6px]`, `space-y-[..]`. Spacing is compared against named spacing tokens (`--spacing-4`, `--space-md`, `--gap-sm`); Tailwind v4's bare `--spacing` base is a multiplier, not a step, so it is not used. With strict checking, a theme without spacing tokens is compared against Tailwind's scale, and classes between its steps (`p-4.5`) are read too.
 - **Motion:** duration, delay, stagger, ease and spring values.
 
 For intentional values such as a chart palette or a set of theme presets, opt out in the source with a comment:
@@ -257,7 +257,7 @@ With the default `ignore`, nothing about your report changes, and Maddox prints 
 
 **Spacing and font sizes.** With `flag`, a theme that declares no type steps (`--text-*`) is judged against Tailwind's default type scale, and a theme that declares no spacing steps (`--spacing-<step>`) against its default spacing scale, so an arbitrary `text-[12.5px]` or `px-[18px]` is reported instead of passing unseen. A theme that declares its own steps keeps them, and Tailwind's are not added. A spacing class between Tailwind's named steps (`p-4.5`, `gap-13`), which v4 accepts, is reported too, with the nearest class as the fix (`p-4`); a theme that changes the `--spacing` base is left alone. For a default spacing step the suggested value is `calc(var(--spacing)*4)`, because Tailwind v4 has one `--spacing` and builds the steps from it.
 
-Limits: this reads the palette from Tailwind v4's default theme and your `@theme` CSS. A Tailwind v3 `tailwind.config.js` palette is not read, so use `ignore` there. A theme with no colour token that has a literal value gives Maddox nothing to compare with, so nothing is reported. Classes built at runtime (`bg-${color}-500`) cannot be seen. Mark a deliberate use with `maddox-ignore`, as for any value.
+Limits: this reads the palette from Tailwind v4's default theme and your `@theme` CSS. A Tailwind v3 `tailwind.config.js` palette is not read, so use `ignore` there. A theme with no colour token that has a literal value gives Maddox nothing to compare colours with, so no colours are reported. Classes built at runtime (`bg-${color}-500`) cannot be seen. Mark a deliberate use with `maddox-ignore`, as for any value.
 
 **What a clean result does not cover.** With `ignore`, a theme without type or spacing steps gives Maddox nothing to judge sizes against. The report, `check`, `check_code` and the pull request comment say how many font sizes and spacing values were not checked. They also say how many off-system values `maddox-ignore` comments hide, and the pre-commit hook names the ones a commit adds, without blocking it.
 
@@ -339,7 +339,14 @@ Third-party stylesheets (a different origin than the page itself, e.g. a font CD
 
 ### Suggested fixes
 
-Every `near-miss` finding with a resolved nearest token gets a `suggestion` — the concrete replacement text (`var(--token-name)` for a CSS value, or `motionTokens.path.to.value` for a motion token). By default it's advisory text for you to apply yourself; pass `--apply-fixes` to write it back into the file. An `unrecognized` value with no close match, and a `missing`-state finding, never get a suggestion — there's no safe mechanical fix for either.
+A `near-miss` finding with a safe replacement gets a `suggestion`, the concrete text to use instead:
+
+- **A token from your theme:** `var(--token-name)`.
+- **A step on Tailwind's default spacing scale** (strict checking): `calc(var(--spacing)*4)`, or `1px` for the `px` step.
+- **A Tailwind class** (strict checking): another class, such as `p-4` for `p-4.5` or `bg-danger` for `bg-red-500`.
+- **A motion token:** `motionTokens.path.to.value`.
+
+By default it's advisory text for you to apply yourself; pass `--apply-fixes` to write it back into the file. An `unrecognized` value with no close match, and a `missing`-state finding, never get a suggestion — there's no safe mechanical fix for either.
 
 An `unrecognized` value only reports a `nearestToken` while a token is plausibly what you meant (within about 40 RGB for a colour, 4px for a length, 0.25s for a duration). Beyond that no token is named, and the text output says `no token within matching distance`, so a near-black is never pointed at a red token.
 
@@ -357,7 +364,7 @@ Lists colours your code uses again and again that your theme doesn't name (5 or 
 npx maddox-engine ./src ./src/app/globals.css --apply-fixes
 ```
 
-`--apply-fixes` writes every `color`/`font-size`/`spacing` near-miss suggestion straight into the source file it was found in, replacing that exact literal, at its exact position on the line, with `var(--token-name)`. The replacement is written to stay valid where it lands:
+`--apply-fixes` writes every `color`/`font-size`/`spacing` near-miss suggestion straight into the source file it was found in, replacing that exact value or class, at its exact position on the line, with the [suggested fix](#suggested-fixes): `var(--token-name)`, `calc(var(--spacing)*4)` or a class such as `p-4`. The replacement is written to stay valid where it lands:
 
 - Inside a Tailwind arbitrary value, it carries a type hint: `bg-[#123457]` becomes `bg-[color:var(--color-brand)]` and `text-[15px]` becomes `text-[length:var(--text-base)]`, so Tailwind never reads a size as a color.
 - A JS number becomes a string: `fontSize: 15` becomes `fontSize: "var(--text-base)"`.

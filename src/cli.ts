@@ -221,13 +221,14 @@ async function lensCommand(args: string[]) {
   }
 }
 
-// `maddox mcp [--root <dir>]`: starts the read-only local MCP stdio server.
+// `maddox mcp [--root <dir>]`: starts the local MCP stdio server. It never writes source files.
 // Dynamically imports ./mcp.js so `check` and `hook` never load the MCP SDK.
 async function mcpCommand(args: string[]) {
   if (args.includes("--help") || args.includes("-h")) {
     console.log(
       "Usage: maddox mcp [--root <project-dir>]\n" +
-        "  Starts the read-only local Maddox MCP server over stdio.\n" +
+        "  Starts the local Maddox MCP server over stdio. It never writes your source files;\n" +
+        "  resolve_visual_edit updates the Lens queue in .maddox/lens-edits.json, and the other tools only read.\n" +
         "  Exposes: get_design_tokens, find_token, check_code, scan_project, list_visual_edits, resolve_visual_edit."
     );
     process.exit(0);
