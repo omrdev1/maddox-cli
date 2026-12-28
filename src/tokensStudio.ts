@@ -60,6 +60,7 @@ export function flattenTokensStudioTree(tree: TokenTree): TokenMap {
     }
     for (const [key, child] of Object.entries(node)) {
       if (key.startsWith("$")) continue; // Tokens Studio metadata keys, e.g. $themes, $metadata
+      if (typeof child !== "object" || child === null) continue; // a plain field of the group, e.g. "description"
       walk(child as TokenNode | TokenTree, path ? `${path}.${key}` : key);
     }
   }
@@ -88,10 +89,9 @@ export function flattenTokensStudioTree(tree: TokenTree): TokenMap {
 export function loadTokensStudioFile(path: string): TokenMap {
   const raw = JSON.parse(readFileSync(path, "utf-8")) as TokenTree;
 
-  const topLevelKeys = Object.keys(raw).filter((k) => !k.startsWith("$"));
+  const topLevelKeys = Object.keys(raw).filter((k) => !k.startsWith("$") && typeof raw[k] === "object" && raw[k] !== null);
   const looksLikeMultiSet = topLevelKeys.every(
-    (k) => typeof raw[k] === "object" && raw[k] !== null && !isLeaf(raw[k] as TokenNode)
-      && Object.values(raw[k] as TokenTree).some((v) => typeof v === "object")
+    (k) => !isLeaf(raw[k] as TokenNode) && Object.values(raw[k] as TokenTree).some((v) => typeof v === "object" && v !== null)
   );
 
   if (!looksLikeMultiSet) {
