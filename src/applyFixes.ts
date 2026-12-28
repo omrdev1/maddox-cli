@@ -1,5 +1,6 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { isSafeReplacement } from "./suggestFix.js";
 import type { Finding } from "./types.js";
 
 // Only these kinds get a self-contained, always-valid replacement
@@ -55,6 +56,16 @@ function gradientSpans(line: string): [number, number][] {
   return spans;
 }
 
+// A palette name in a file path (`/img/bg-red-500.png`) or a CSS selector (`.bg-red-500`) looks like a class but is not one.
+const NOT_CLASS_BEFORE_RE = /(?:[/.#@$&=?]|\\:)$/;
+const NOT_CLASS_AFTER_RE = /^(?:[.\\]|\/(?![[(\d]))/;
+
+function isClassInPlace(line: string, start: number, literal: string): boolean {
+  if (!/^[a-z][\w:-]*-/i.test(literal) || literal.includes("(")) return true; // a value, not a class
+  const before = line.slice(0, start);
+  return (literal.includes(":") || !NOT_CLASS_BEFORE_RE.test(before)) && !NOT_CLASS_AFTER_RE.test(line.slice(start + literal.length));
+}
+
 const tokenOf = (text: string) => /var\((--[\w-]+)\)/.exec(text)?.[1] ?? text.toLowerCase();
 
 /**
@@ -69,7 +80,10 @@ function collapsingGradientFixes(line: string, all: Finding[], fixable: Set<Find
       .filter((f) => f.kind === "color" && f.column !== undefined && f.column - 1 >= start && f.column - 1 < end)
       .sort((a, b) => (a.column ?? 0) - (b.column ?? 0));
     const before = stops.map((f) => tokenOf(f.rawValue));
-    const after = stops.map((f, i) => (fixable.has(f) && f.suggestion ? tokenOf(f.suggestion) : before[i]));
+    // A stop that already matches a token is not rewritten, but it is that colour.
+    const after = stops.map((f, i) =>
+      fixable.has(f) && f.suggestion ? tokenOf(f.suggestion) : f.severity === "match" && f.nearestToken ? f.nearestToken : before[i]
+    );
     const collapses = after.some((v, i) => i > 0 && v === after[i - 1] && before[i] !== before[i - 1]);
     if (collapses) held.push(...stops.filter((f) => fixable.has(f)));
   }
@@ -111,7 +125,9 @@ export function applyFixes(rootDir: string, findings: Finding[]): ApplyFixesResu
 
   const byFile = new Map<string, Finding[]>();
   for (const finding of findings) {
-    if (!finding.suggestion || !AUTO_APPLIABLE_KINDS.has(finding.kind)) {
+    // Only drift is ever rewritten. A value that already matches the theme is right as it is.
+    if (finding.severity !== "near-miss") continue;
+    if (!finding.suggestion || !AUTO_APPLIABLE_KINDS.has(finding.kind) || !isSafeReplacement(finding.literal ?? finding.rawValue, finding.suggestion)) {
       if (finding.suggestion) skipped.push(finding);
       continue;
     }
@@ -193,7 +209,7 @@ export function applyFixes(rootDir: string, findings: Finding[]): ApplyFixesResu
       // the same value as a different kind, is never touched.
       if (finding.column !== undefined && finding.literal !== undefined) {
         const start = finding.column - 1;
-        if (line.slice(start, start + finding.literal.length) !== finding.literal) {
+        if (line.slice(start, start + finding.literal.length) !== finding.literal || !isClassInPlace(line, start, finding.literal)) {
           skipped.push(finding);
           continue;
         }
