@@ -3,7 +3,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { applyInit, formatInitPlan, planInit } from "../src/init.js";
 
 /** What `npm install -D maddox-engine` leaves in `dir`: the bin link and the package. */
@@ -18,6 +18,9 @@ const CLI_IN = "node_modules/maddox-engine/dist/cli.js";
 const hookEntry = (cli: string) => ({ type: "command", command: "node", args: [cli, "hook", "claude-code"] });
 
 const VERSION = (JSON.parse(readFileSync("package.json", "utf8")) as { version: string }).version;
+// The same entry for every tool, installed copy or not: each tool starts it from a different folder, and npx finds the
+// project's copy from any of them, where a relative path only works from one.
+const MCP_ENTRY = { command: "npx", args: ["-y", `maddox-engine@${VERSION}`, "mcp", "--prefer-local"] };
 const LOCAL_LINE = "./node_modules/.bin/maddox hook pre-commit || exit 1";
 const pinnedLine = (version: string) =>
   `if [ -x ./node_modules/.bin/maddox ]; then ./node_modules/.bin/maddox hook pre-commit; else npx -y maddox-engine@${version} hook pre-commit; fi || exit 1`;
@@ -66,7 +69,7 @@ test("applyInit skips the Claude hook when maddox-engine is not installed locall
     assert.equal(existsSync(join(root, ".claude", "settings.local.json")), false);
 
     const mcp = JSON.parse(readFileSync(join(root, ".mcp.json"), "utf8"));
-    assert.deepEqual(mcp.mcpServers.maddox.args, ["-y", `maddox-engine@${VERSION}`, "mcp", "--prefer-local"]);
+    assert.deepEqual(mcp.mcpServers.maddox, MCP_ENTRY);
 
     const rules = readFileSync(join(root, "CLAUDE.md"), "utf8");
     assert.match(rules, /get_design_tokens/);
@@ -99,8 +102,7 @@ test("applyInit writes the local Claude hook once maddox-engine is installed loc
     assert.deepEqual(claude.hooks.PostToolUse[0].hooks[0], hookEntry(join(root, CLI_IN)));
 
     const mcp = JSON.parse(readFileSync(join(root, ".mcp.json"), "utf8"));
-    assert.equal(mcp.mcpServers.maddox.command, "./node_modules/.bin/maddox");
-    assert.deepEqual(mcp.mcpServers.maddox.args, ["mcp"]);
+    assert.deepEqual(mcp.mcpServers.maddox, MCP_ENTRY);
 
     // Re-running init must skip all 4 files cleanly
     const second = planInit({ cwd: root });
@@ -134,7 +136,7 @@ test("merges into existing .claude/settings.json and .mcp.json without overwriti
 
     const mcp = JSON.parse(readFileSync(join(root, ".mcp.json"), "utf8"));
     assert.ok(mcp.mcpServers.other);
-    assert.equal(mcp.mcpServers.maddox.command, "./node_modules/.bin/maddox");
+    assert.deepEqual(mcp.mcpServers.maddox, MCP_ENTRY);
     assert.equal(existsSync(join(root, "CLAUDE.md")), false);
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -358,13 +360,10 @@ function withWorkspace(fn: (repo: string, app: string) => void) {
 }
 const actionFor = (root: string, file: string, extra: Record<string, unknown> = {}) =>
   planInit({ cwd: root, ...extra }).actions.find((a) => a.file === file);
-const mcpEntry = (root: string) => JSON.parse(actionFor(root, ".mcp.json")?.content ?? "{}").mcpServers?.maddox;
 
 test("npm workspace: the binary npm put in the repo root is the one init points to", () =>
   withWorkspace((repo, app) => {
     installIn(repo);
-    assert.equal(mcpEntry(app).command, "../../node_modules/.bin/maddox");
-    assert.ok(existsSync(join(app, mcpEntry(app).command)));
     assert.equal(actionFor(app, ".claude/settings.local.json")?.kind, "create");
     // The line to add by hand is for the hook at the repo root, so its path starts there.
     assert.match(preCommitAction(app)?.summary ?? "", /add `\.\/node_modules\/\.bin\/maddox hook pre-commit`/);
@@ -373,7 +372,6 @@ test("npm workspace: the binary npm put in the repo root is the one init points 
 test("pnpm workspace: the binary stays in the app, and the repo root hook line says so", () =>
   withWorkspace((_repo, app) => {
     installIn(app);
-    assert.equal(mcpEntry(app).command, "./node_modules/.bin/maddox");
     assert.match(preCommitAction(app)?.summary ?? "", /add `\.\/apps\/web\/node_modules\/\.bin\/maddox hook pre-commit`/);
   }));
 
@@ -381,7 +379,6 @@ test("a package.json entry with nothing installed is not a local copy, and init 
   withWorkspace((_repo, app) => {
     const plan = planInit({ cwd: app });
     assert.doesNotMatch(JSON.stringify(plan.actions), /node_modules\/\.bin\/maddox (hook claude-code|mcp)/);
-    assert.equal(mcpEntry(app).command, "npx");
     assert.match(actionFor(app, ".claude/settings.local.json")?.summary ?? "", /in package\.json but not installed[^]*`npm install`/);
   }));
 
@@ -393,7 +390,7 @@ test("an install outside the repository is not used", () => {
     mkdirSync(join(repo, "src"), { recursive: true });
     writeFileSync(join(repo, "src", "globals.css"), "@theme {\n  --color-brand: #2ee6b8;\n}\n");
     execFileSync("git", ["init", "-q"], { cwd: repo });
-    assert.equal(mcpEntry(repo).command, "npx");
+    assert.match(planInit({ cwd: repo }).installFirst ?? "", /not installed/);
   } finally {
     rmSync(outer, { recursive: true, force: true });
   }
@@ -463,7 +460,7 @@ test("claude hook: an old relative entry, or one to a copy that is gone, is left
     writeHook(app, LOCAL, { command: "./node_modules/.bin/maddox hook claude-code --insist" });
     const old = actionFor(app, LOCAL);
     assert.equal(old?.kind, "skip");
-    assert.match(old?.summary ?? "", /fails when Claude Code works in a subfolder/);
+    assert.match(old?.summary ?? "", /fails when the tool is started in a subfolder/);
     assert.ok(old?.summary.includes(JSON.stringify([join(app, CLI_IN), "hook", "claude-code", "--insist"])));
     writeHook(app, LOCAL, { command: "npx -y maddox-engine hook claude-code" });
     assert.match(actionFor(app, LOCAL)?.summary ?? "", /goes through npx/);
@@ -576,17 +573,17 @@ test("pre-commit: the hook runs an installed copy when there is one, passes on i
 test(".mcp.json: an existing entry is never changed, and init says what to change when it needs it", () => {
   const npx = (spec: string, ...rest: string[]) => ({ command: "npx", args: ["-y", spec, "mcp", ...rest] });
   const pinned = JSON.stringify(npx(`maddox-engine@${VERSION}`, "--prefer-local"));
-  const local = JSON.stringify({ command: "./node_modules/.bin/maddox", args: ["mcp"] });
   const cases: [boolean, Record<string, unknown>, RegExp, string?][] = [
     [false, npx("maddox-engine"), /not pinned/, pinned],
     [false, npx("maddox-engine@latest"), /not pinned/, pinned],
     [false, npx("maddox-engine@0.0.1"), /0\.0\.1, which is older/, pinned],
     [false, npx(`maddox-engine@${VERSION}`), /already configured$/],
     [false, npx("maddox-engine@999.0.0"), /already configured$/],
-    [false, { command: "./node_modules/.bin/maddox", args: ["mcp"] }, /does not exist/, pinned],
-    [true, npx("maddox-engine"), /through npx/, local],
+    [false, { command: "./node_modules/.bin/maddox", args: ["mcp"] }, /started in a subfolder/, pinned],
+    [false, { command: "/gone/node_modules/.bin/maddox", args: ["mcp"] }, /does not exist/, pinned],
+    [true, npx("maddox-engine"), /not pinned/, pinned],
     [true, npx("maddox-engine@0.0.1", "--prefer-local"), /already configured$/],
-    [true, { command: "./node_modules/.bin/maddox", args: ["mcp"] }, /already configured$/],
+    [true, { command: "./node_modules/.bin/maddox", args: ["mcp"] }, /started in a subfolder/, pinned],
     [true, { command: "my-wrapper" }, /already configured$/],
   ];
   for (const [localBin, entry, message, wanted] of cases) {
@@ -612,3 +609,141 @@ test("without an installed copy, init recommends installing one first; with one,
   });
   withGitApp(true, (root) => assert.doesNotMatch(formatInitPlan(planInit({ cwd: root })), /Recommended first/));
 });
+
+// ---- tools that do not read .mcp.json ----
+
+const TOOL_FILES = {
+  cursor: ".cursor/mcp.json",
+  codex: ".codex/config.toml",
+  windsurf: ".devin/mcp_config.json",
+  antigravity: ".agents/mcp_config.json",
+} as const;
+const CODEX_TABLE = `[mcp_servers.maddox]\ncommand = "npx"\nargs = ["-y", "maddox-engine@${VERSION}", "mcp", "--prefer-local"]\n`;
+const put = (root: string, file: string, text: string) => {
+  mkdirSync(dirname(join(root, file)), { recursive: true });
+  writeFileSync(join(root, file), text);
+};
+const written = (root: string, options: Record<string, unknown> = {}) =>
+  planInit({ cwd: root, ...options }).actions.filter((a) => a.kind !== "skip").map((a) => a.file);
+
+test("tools: a project that uses none of them gets none of their files", () =>
+  inTempApp((root) => {
+    put(root, ".agents/skills/x/SKILL.md", "shared by many tools, so not a sign of Antigravity");
+    const files = written(root);
+    for (const file of Object.values(TOOL_FILES)) assert.ok(!files.includes(file), file);
+  }));
+
+test("tools: each is written when the project uses that tool, and only that one", () => {
+  const signs: [keyof typeof TOOL_FILES, string][] = [
+    ["cursor", ".cursor/rules/a.mdc"], ["cursor", ".cursorrules"],
+    ["codex", ".codex/config.toml"],
+    ["windsurf", ".windsurf/rules/a.md"], ["windsurf", ".windsurfrules"], ["windsurf", ".devin/rules/a.md"],
+    ["antigravity", ".agents/rules/a.md"], ["antigravity", ".agent/rules/a.md"],
+  ];
+  for (const [tool, sign] of signs) {
+    inTempApp((root) => {
+      put(root, sign, "");
+      const files = written(root).filter((f) => (Object.values(TOOL_FILES) as string[]).includes(f));
+      assert.deepEqual(files, [TOOL_FILES[tool]], sign);
+    });
+  }
+});
+
+test("tools: --tools writes the right format for each, once; --dry-run and --no-mcp write none", () =>
+  inTempApp((root) => {
+    const tools = Object.keys(TOOL_FILES);
+    applyInit(planInit({ cwd: root, tools, dryRun: true } as never));
+    assert.ok(Object.values(TOOL_FILES).every((f) => !existsSync(join(root, f))));
+    assert.ok(formatInitPlan(planInit({ cwd: root, tools, dryRun: true } as never)).includes("[create] .codex/config.toml"));
+    assert.ok(!written(root, { tools, mcp: false }).some((f) => (Object.values(TOOL_FILES) as string[]).includes(f)));
+    applyInit(planInit({ cwd: root, tools } as never));
+    for (const file of [".mcp.json", TOOL_FILES.cursor, TOOL_FILES.windsurf, TOOL_FILES.antigravity]) {
+      assert.deepEqual(JSON.parse(readFileSync(join(root, file), "utf8")), { mcpServers: { maddox: MCP_ENTRY } }, file);
+    }
+    assert.equal(readFileSync(join(root, TOOL_FILES.codex), "utf8"), CODEX_TABLE);
+    assert.deepEqual(written(root, { tools }), []); // a second run changes nothing
+  }));
+
+test("tools: other servers are kept, and a file init cannot read safely is left alone with the text to add", () =>
+  inTempApp((root) => {
+    put(root, TOOL_FILES.cursor, '{"mcpServers":{"other":{"url":"https://example.com/mcp"}},"x":1}');
+    put(root, TOOL_FILES.antigravity, '{\n  // my comment\n  "mcpServers": {}\n}\n');
+    const plan = planInit({ cwd: root });
+    const cursor = JSON.parse(plan.actions.find((a) => a.file === TOOL_FILES.cursor)?.content ?? "{}");
+    assert.deepEqual(cursor, { mcpServers: { other: { url: "https://example.com/mcp" }, maddox: MCP_ENTRY }, x: 1 });
+    const commented = plan.actions.find((a) => a.file === TOOL_FILES.antigravity);
+    assert.equal(commented?.kind, "skip");
+    assert.ok(commented?.summary.includes(JSON.stringify({ maddox: MCP_ENTRY })), commented?.summary);
+  }));
+
+test("codex: the table is added after the file's own text, comments included, byte for byte", () => {
+  for (const before of [
+    '# my settings\nmodel = "x" # why\n\n[mcp_servers.other]\ncommand = "a"\n',
+    'model = "x"', // no newline at the end
+    '[mcp_servers]\nother = { command = "a" }\n',
+  ]) {
+    inTempApp((root) => {
+      put(root, TOOL_FILES.codex, before);
+      const content = planInit({ cwd: root }).actions.find((a) => a.file === TOOL_FILES.codex)?.content ?? "";
+      assert.equal(content, `${before}${before.endsWith("\n") ? "" : "\n"}\n${CODEX_TABLE}`);
+    });
+  }
+});
+
+test("codex: an existing entry is never doubled, since a second one would make the whole file invalid", () => {
+  const cases: [string, RegExp][] = [
+    [CODEX_TABLE, /already configured$/],
+    ['[mcp_servers.maddox]\ncommand = "npx"\nargs = ["-y", "maddox-engine", "mcp"]\n\n[tools]\nx = 1\n', /not pinned[^]*maddox-engine@/],
+    ['[mcp_servers."maddox"]\ncommand = "npx"\nargs = [\n  "-y",\n  "maddox-engine@0.0.1",\n  "mcp",\n]\n', /0\.0\.1, which is older/],
+    ['[mcp_servers.maddox]\ncommand = "./node_modules/.bin/maddox"\nargs = ["mcp"]\n', /started in a subfolder/],
+    ['mcp_servers.maddox.command = "npx"\n', /left unchanged/],
+    ['[mcp_servers]\nmaddox = { command = "npx" }\n', /left unchanged/],
+    ['mcp_servers = { other = { command = "a" } }\n', /left unchanged/],
+    ['# [mcp_servers.maddox] is switched off\n', /left unchanged/],
+  ];
+  for (const [text, message] of cases) {
+    inTempApp((root) => {
+      put(root, TOOL_FILES.codex, text);
+      const action = planInit({ cwd: root }).actions.find((a) => a.file === TOOL_FILES.codex);
+      assert.equal(action?.kind, "skip", text);
+      assert.match(action?.summary ?? "", message, text);
+    });
+  }
+});
+
+// ---- rules go to a file each tool reads ----
+
+const ruleFiles = (root: string, options: Record<string, unknown> = {}) =>
+  planInit({ cwd: root, ...options }).actions.map((a) => a.file).filter((f) => /^(CLAUDE|AGENTS)\.md$|\.mdc$/.test(f));
+
+test("rules: AGENTS.md is used when a tool that does not read CLAUDE.md is in use", () => {
+  inTempApp((root) => assert.deepEqual(ruleFiles(root), ["CLAUDE.md"]));
+  inTempApp((root) => assert.deepEqual(ruleFiles(root, { tools: ["codex"] }), ["AGENTS.md"])); // Claude Code reads it too
+  inTempApp((root) => {
+    put(root, "CLAUDE.md", "# mine\n");
+    assert.deepEqual(ruleFiles(root), ["CLAUDE.md"]);
+    for (const tool of ["cursor", "codex", "antigravity"]) assert.deepEqual(ruleFiles(root, { tools: [tool] }), ["CLAUDE.md", "AGENTS.md"], tool);
+    assert.deepEqual(ruleFiles(root, { tools: ["windsurf"] }), ["CLAUDE.md"]);
+    assert.deepEqual(ruleFiles(root, { tools: ["codex"], rules: "claude" }), ["CLAUDE.md"]); // an explicit choice wins
+    put(root, "CLAUDE.md", "@AGENTS.md\n");
+    assert.deepEqual(ruleFiles(root, { tools: ["codex"] }), ["AGENTS.md"]);
+  });
+  // Claude Code skips AGENTS.md when there is a CLAUDE.md anywhere above it.
+  withWorkspace((repo, app) => {
+    put(repo, "CLAUDE.md", "# repo\n");
+    assert.deepEqual(ruleFiles(app, { tools: ["codex"] }), ["CLAUDE.md", "AGENTS.md"]);
+  });
+});
+
+test("rules: the Cursor rule file is always applied, and an old one that never was is pointed out", () =>
+  inTempApp((root) => {
+    put(root, ".cursor/rules/mine.mdc", "");
+    assert.deepEqual(ruleFiles(root), [".cursor/rules/maddox.mdc"]);
+    applyInit(planInit({ cwd: root }));
+    assert.match(readFileSync(join(root, ".cursor/rules/maddox.mdc"), "utf8"), /^---\nalwaysApply: true\n---\n\n<!-- maddox-rules -->/);
+    const old = "<!-- maddox-rules -->\n## Design tokens (Maddox)\n";
+    put(root, ".cursor/rules/maddox.mdc", old);
+    const action = actionFor(root, ".cursor/rules/maddox.mdc");
+    assert.equal(action?.kind, "skip");
+    assert.match(action?.summary ?? "", /alwaysApply: true/);
+  }));

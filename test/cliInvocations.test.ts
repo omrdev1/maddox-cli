@@ -79,6 +79,19 @@ test("./check scans a folder named check; mcp and init subcommands respond to --
     assert.match(initHelp.out, /--dry-run/);
   }));
 
+test("init --tools writes for the tools named, and refuses a name it does not know", () =>
+  withProject(null, (dir) => {
+    const ok = run(dir, ["init", "--dry-run", "--theme", "app/theme.css", "--tools", "codex,cursor"]);
+    assert.equal(ok.code, 0, ok.err);
+    assert.match(ok.out, /\.codex\/config\.toml/);
+    assert.match(ok.out, /\.cursor\/mcp\.json/);
+    for (const args of [["--tools", "codex,vim"], ["--tools"]]) {
+      const bad = run(dir, ["init", "--dry-run", ...args]);
+      assert.equal(bad.code, 2);
+      assert.match(bad.err, /Invalid --tools[^]*cursor, codex, windsurf, antigravity/);
+    }
+  }));
+
 test("mcp --prefer-local hands over to the copy installed in the project, wherever node finds it", () =>
   withProject(null, (dir) => {
     const pkg = join(dir, "node_modules", "maddox-engine");

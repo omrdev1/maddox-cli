@@ -39,6 +39,8 @@ export interface InitOptions {
   claudeSettings?: "local" | "shared" | "skip";
   mcp?: boolean;
   rules?: "claude" | "agents" | "cursor" | "skip";
+  /** Tools to set up besides the ones the project already shows signs of (`--tools`). */
+  tools?: McpTool[];
   /** Strict checking (`"tailwindDefaults"`) in a new config. "flag" for a Tailwind v4 theme unless this says otherwise. */
   tailwindDefaults?: "flag" | "ignore";
   /** Offers the git pre-commit hook. On unless `false` (`--no-pre-commit`). */
@@ -248,13 +250,13 @@ function findClaudeHook(settingsPath: string): Record<string, unknown> | undefin
 }
 
 /** Why an existing entry's path to the installed copy fails, or null when nothing looks wrong. */
-function brokenPath(entry: Record<string, unknown>, root: string, relativeWorks: boolean): string | null {
+function brokenPath(entry: Record<string, unknown>): string | null {
   const paths = [entry.command, ...(Array.isArray(entry.args) ? entry.args : [])];
   for (const part of paths) {
     const path = typeof part === "string" ? /^(?:\.\.?\/)*node_modules\/\S+/.exec(part)?.[0] ?? (isAbsolute(part) ? part : null) : null;
     if (!path || !path.includes("node_modules")) continue;
-    if (!relativeWorks && !isAbsolute(path)) return "its path is relative, so it fails when Claude Code works in a subfolder";
-    if (!existsSync(resolve(root, path))) return `it points to ${path}, which does not exist`;
+    if (!isAbsolute(path)) return "its path is relative, so it fails when the tool is started in a subfolder";
+    if (!existsSync(path)) return `it points to ${path}, which does not exist`;
   }
   return null;
 }
@@ -295,7 +297,7 @@ function planClaudeHook(root: string, mode: "local" | "shared", install: string 
     const hook = findClaudeHook(path);
     if (!hook) continue;
     const where = path === full ? "" : ` in ${path}`;
-    const problem = /\bnpx\b/.test(commandLine(hook)) ? "it goes through npx, which is slow on every edit" : brokenPath(hook, root, false);
+    const problem = /\bnpx\b/.test(commandLine(hook)) ? "it goes through npx, which is slow on every edit" : brokenPath(hook);
     if (!problem) return { file: rel, kind: "skip", summary: `Maddox PostToolUse hook already configured${where}` };
     const fix = install
       ? `Set its "command" to "node" and its "args" to ${JSON.stringify([...args(install, path === join(root, shared)), ...(commandLine(hook).includes("--insist") ? ["--insist"] : [])])}`
@@ -324,55 +326,86 @@ function planClaudeHook(root: string, mode: "local" | "shared", install: string 
   };
 }
 
-function planMcpConfig(root: string, install: string | null): PlannedAction {
-  const rel = ".mcp.json";
-  const full = join(root, rel);
-  const serverEntry = install
-    ? { command: binPath(root, install), args: ["mcp"] }
-    : { command: "npx", args: ["-y", PINNED, "mcp", "--prefer-local"] };
+/**
+ * The MCP server entry, the same for every tool. Each tool starts the server from its own choice of folder, often the
+ * subfolder it was opened in, where a relative path to the installed copy fails. npx finds that copy from any folder.
+ */
+const MCP_ENTRY = { command: "npx", args: ["-y", PINNED, "mcp", "--prefer-local"] };
+const MCP_SUMMARY = `add maddox MCP server (${commandLine(MCP_ENTRY)})`;
+const CODEX_KEYS = `command = "npx"\nargs = [${MCP_ENTRY.args.map((arg) => JSON.stringify(arg)).join(", ")}]\n`;
+
+/** Tools that read MCP servers from a file of their own in the project, and what shows that a project uses the tool. */
+export const MCP_TOOLS = {
+  cursor: { file: ".cursor/mcp.json", signs: [".cursor", ".cursorrules"] },
+  codex: { file: ".codex/config.toml", signs: [".codex"] },
+  // Windsurf became Devin Desktop in June 2026.
+  windsurf: { file: ".devin/mcp_config.json", signs: [".devin", ".windsurf", ".windsurfrules"] },
+  // `.agents` on its own is no sign: other tools keep skills there.
+  antigravity: { file: ".agents/mcp_config.json", signs: [".agents/mcp_config.json", ".agents/rules", ".agent"] },
+} as const;
+export type McpTool = keyof typeof MCP_TOOLS;
+
+/** The skip message for an entry that is already there, with what to change when it needs it. */
+function existingEntry(file: string, entry: Record<string, unknown>, install: string | null, wanted: string): PlannedAction {
+  const line = commandLine(entry);
+  const viaNpx = /(?:^|\s)maddox-engine(?:@\S+)?(?=\s|$)/.test(line);
+  const problem = !viaNpx ? brokenPath(entry) : install && line.includes("--prefer-local") ? null : versionProblem(line);
+  const advice = problem ? ` (left unchanged), but ${problem}. Change its command and args to ${wanted}` : "";
+  return { file, kind: "skip", summary: `maddox MCP server already configured${advice}` };
+}
+
+function planMcpJson(root: string, file: string, install: string | null): PlannedAction {
+  const full = join(root, file);
+  const byHand = (why: string): PlannedAction => ({
+    file,
+    kind: "skip",
+    summary: `${why} (left unchanged). Add this to its "mcpServers" yourself: ${JSON.stringify({ maddox: MCP_ENTRY })}`,
+  });
 
   let existing: Record<string, unknown> = {};
   if (existsSync(full)) {
     try {
-      const parsed = JSON.parse(readFileSync(full, "utf8"));
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        existing = parsed as Record<string, unknown>;
-      } else {
-        return { file: rel, kind: "skip", summary: "existing file is not a JSON object (left unchanged)" };
-      }
+      const parsed: unknown = JSON.parse(readFileSync(full, "utf8"));
+      if (!isObject(parsed)) return byHand("existing file is not a JSON object");
+      existing = parsed;
     } catch {
-      return { file: rel, kind: "skip", summary: "existing file is not valid JSON (left unchanged)" };
+      return byHand("existing file is not plain JSON");
     }
   }
-
-  const mcpServers = (existing.mcpServers && typeof existing.mcpServers === "object" && !Array.isArray(existing.mcpServers)
-    ? { ...(existing.mcpServers as Record<string, unknown>) }
-    : {}) as Record<string, unknown>;
-
-  if (mcpServers.maddox !== undefined) {
-    const entry = isObject(mcpServers.maddox) ? mcpServers.maddox : {};
-    const line = commandLine(entry);
-    const viaNpx = /(?:^|\s)maddox-engine(?:@\S+)?(?=\s|$)/.test(line);
-    const problem = !viaNpx
-      ? brokenPath(entry, root, true)
-      : install
-        ? line.includes("--prefer-local") ? null : "it goes through npx instead of straight to the installed copy"
-        : versionProblem(line);
-    return {
-      file: rel,
-      kind: "skip",
-      summary: `maddox MCP server already configured${problem ? ` (left unchanged), but ${problem}. Change its command and args to ${JSON.stringify(serverEntry)}` : ""}`,
-    };
+  const servers = existing.mcpServers ?? {};
+  if (!isObject(servers)) return byHand('"mcpServers" in the existing file is not an object');
+  if (servers.maddox !== undefined) {
+    return existingEntry(file, isObject(servers.maddox) ? servers.maddox : {}, install, JSON.stringify(MCP_ENTRY));
   }
-
-  mcpServers.maddox = serverEntry;
-  const updated = { ...existing, mcpServers };
   return {
-    file: rel,
+    file,
     kind: existsSync(full) ? "update" : "create",
-    summary: `add maddox MCP server (${serverEntry.command} ${serverEntry.args.join(" ")})`,
-    content: JSON.stringify(updated, null, 2) + "\n",
+    summary: MCP_SUMMARY,
+    content: JSON.stringify({ ...existing, mcpServers: { ...servers, maddox: MCP_ENTRY } }, null, 2) + "\n",
   };
+}
+
+/** Codex reads TOML. Its table is added at the end, so the file's own text and comments are never touched. */
+function planCodexConfig(root: string, file: string, install: string | null): PlannedAction {
+  const full = join(root, file);
+  const table = `[mcp_servers.maddox]\n${CODEX_KEYS}`;
+  const current = existsSync(full) ? readFileSync(full, "utf8") : "";
+  const header = /^[ \t]*\[[ \t]*mcp_servers[ \t]*\.[ \t]*["']?maddox["']?[ \t]*\]/m.exec(current);
+  if (header) {
+    const body = current.slice(header.index + header[0].length).split(/^[ \t]*\[/m)[0];
+    const strings = (text = "") => [...text.matchAll(/"([^"\n]*)"|'([^'\n]*)'/g)].map((m) => m[1] ?? m[2]);
+    const entry = {
+      command: strings(/^[ \t]*command[ \t]*=.*$/m.exec(body)?.[0])[0],
+      args: strings(/^[ \t]*args[ \t]*=[ \t]*\[[^\]]*\]/m.exec(body)?.[0]),
+    };
+    return existingEntry(file, entry, install, CODEX_KEYS.trimEnd().replace("\n", " and "));
+  }
+  // A second definition would make the whole file invalid, so any other way of writing one is left to the user.
+  if (/maddox/i.test(current) || /^[ \t]*["']?mcp_servers["']?[ \t]*[.=]/m.test(current)) {
+    return { file, kind: "skip", summary: `it may already set up MCP servers in another form (left unchanged). If maddox is not there, add:\n${table.trimEnd().replace(/^/gm, "             ")}` };
+  }
+  const gap = current === "" ? "" : current.endsWith("\n") ? "\n" : "\n\n";
+  return { file, kind: current === "" ? "create" : "update", summary: `${MCP_SUMMARY}. Codex reads it once you trust the project`, content: `${current}${gap}${table}` };
 }
 
 const PRE_COMMIT_START = "# >>> maddox pre-commit (added by maddox init) >>>";
@@ -476,13 +509,18 @@ function planPreCommitHook(root: string, install: string | null): PlannedAction 
   };
 }
 
-function planRulesFile(root: string, target: "claude" | "agents" | "cursor"): PlannedAction {
+// Without this, Cursor only uses a rule when someone names it in the chat.
+const CURSOR_FRONTMATTER = "---\nalwaysApply: true\n---\n\n";
+
+function planRulesFile(root: string, target: RulesFile): PlannedAction {
   const rel = target === "claude" ? "CLAUDE.md" : target === "agents" ? "AGENTS.md" : ".cursor/rules/maddox.mdc";
   const full = join(root, rel);
   if (existsSync(full)) {
     const current = readFileSync(full, "utf8");
     if (current.includes(RULES_MARKER)) {
-      return { file: rel, kind: "skip", summary: "Maddox rules snippet already present" };
+      const ignored = target === "cursor" && !current.startsWith("---");
+      const advice = ", but Cursor does not apply it on its own. Add these three lines at the very top: `---`, `alwaysApply: true`, `---`";
+      return { file: rel, kind: "skip", summary: `Maddox rules snippet already present${ignored ? advice : ""}` };
     }
     const separator = current.endsWith("\n") ? "\n" : "\n\n";
     return {
@@ -496,15 +534,25 @@ function planRulesFile(root: string, target: "claude" | "agents" | "cursor"): Pl
     file: rel,
     kind: "create",
     summary: "create with short Maddox design-token rules snippet",
-    content: RULES_SNIPPET,
+    content: target === "cursor" ? CURSOR_FRONTMATTER + RULES_SNIPPET : RULES_SNIPPET,
   };
 }
 
-function detectDefaultRulesTarget(root: string): "claude" | "agents" | "cursor" {
-  if (existsSync(join(root, "CLAUDE.md"))) return "claude";
-  if (existsSync(join(root, "AGENTS.md"))) return "agents";
-  if (existsSync(join(root, ".cursor"))) return "cursor";
-  return "claude";
+type RulesFile = "claude" | "agents" | "cursor";
+
+/** The rules files that reach every tool in use. All five tools read AGENTS.md, but Claude Code only without a CLAUDE.md. */
+function defaultRulesFiles(root: string, tools: McpTool[]): RulesFile[] {
+  const read = (dir: string, file: string) => (existsSync(join(dir, file)) ? readFileSync(join(dir, file), "utf8") : null);
+  const needAgents = tools.some((tool) => tool !== "windsurf"); // Windsurf, now Devin, reads CLAUDE.md as well
+  const claude = read(root, "CLAUDE.md");
+  if (claude !== null) {
+    if (/(?:^|\s)@(?:\.\/)?AGENTS\.md\b/.test(claude)) return ["agents"];
+    return needAgents ? ["claude", "agents"] : ["claude"];
+  }
+  if (needAgents && projectDirs(root).some((dir) => read(dir, "CLAUDE.md") !== null)) return ["claude", "agents"];
+  if (existsSync(join(root, "AGENTS.md"))) return ["agents"];
+  if (existsSync(join(root, ".cursor")) && tools.every((tool) => tool === "cursor" || tool === "windsurf")) return ["cursor"];
+  return tools.length > 0 ? ["agents"] : ["claude"];
 }
 
 export function planInit(options: InitOptions): InitResult {
@@ -527,19 +575,28 @@ export function planInit(options: InitOptions): InitResult {
   actions.push(config);
   const strictByDefault = strict && config.kind === "create";
 
+  const tools = (Object.keys(MCP_TOOLS) as McpTool[]).filter(
+    (tool) =>
+      options.tools?.includes(tool) ||
+      (tool === "cursor" && options.rules === "cursor") ||
+      MCP_TOOLS[tool].signs.some((sign) => existsSync(join(root, sign)))
+  );
+
   const claudeMode = options.claudeSettings ?? "local";
   if (claudeMode !== "skip") {
     actions.push(planClaudeHook(root, claudeMode, install));
   }
 
   if (options.mcp !== false) {
-    actions.push(planMcpConfig(root, install));
+    actions.push(planMcpJson(root, ".mcp.json", install));
+    for (const tool of tools) {
+      const { file } = MCP_TOOLS[tool];
+      actions.push(tool === "codex" ? planCodexConfig(root, file, install) : planMcpJson(root, file, install));
+    }
   }
 
-  const rulesMode = options.rules ?? detectDefaultRulesTarget(root);
-  if (rulesMode !== "skip") {
-    actions.push(planRulesFile(root, rulesMode));
-  }
+  const rules = options.rules === undefined ? defaultRulesFiles(root, tools) : options.rules === "skip" ? [] : [options.rules];
+  actions.push(...rules.map((target) => planRulesFile(root, target)));
 
   if (options.preCommit !== false) {
     const preCommit = planPreCommitHook(root, install);

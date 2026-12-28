@@ -152,7 +152,7 @@ Without an installed copy, use `npx -y maddox-engine@<version> hook pre-commit` 
 
 #### One-command setup (`maddox init`)
 
-Install `maddox-engine` as a dev dependency, then run `maddox init` in your project root to detect your `@theme` or `:root` CSS file, write `maddox.config.json`, wire the fast local Claude Code `PostToolUse` hook (`.claude/settings.local.json` or `.claude/settings.json`), add the Maddox MCP server to `.mcp.json`, and optionally append a short design-token rules snippet to `CLAUDE.md`, `AGENTS.md`, or `.cursor/rules/maddox.mdc`:
+Install `maddox-engine` as a dev dependency, then run `maddox init` in your project root to detect your `@theme` or `:root` CSS file, write `maddox.config.json`, wire the fast local Claude Code `PostToolUse` hook (`.claude/settings.local.json` or `.claude/settings.json`), add the [Maddox MCP server](#mcp-server-claude-code-cursor-codex-windsurf-antigravity) for the tools your project uses, and append a short design-token rules snippet to the files those tools read (`CLAUDE.md`, `AGENTS.md` or `.cursor/rules/maddox.mdc`; choose one with `--rules`):
 
 ```bash
 npm install -D maddox-engine          # recommended first: your lockfile fixes the version
@@ -162,7 +162,7 @@ npx maddox-engine init                # interactive setup (never overwrites exis
 
 On a new Tailwind v4 project it turns on strict checking (`"tailwindDefaults": "flag"`), which also reports [Tailwind default colours](#tailwind-default-colours) your theme doesn't define and sizes off Tailwind's scale. The agent hook then reports new ones and the pre-commit hook blocks them. Pass `--tailwind-defaults ignore`, or change the config, if you use those on purpose. A config you already have is never changed.
 
-**Refreshing the rules.** `init` never rewrites a Maddox block that already exists in your `CLAUDE.md`, `AGENTS.md` or Cursor rule, so a project set up with an older release keeps the older wording. To pick up the current wording, delete the block that starts at `<!-- maddox-rules -->` and run `npx maddox-engine init` again.
+**Refreshing the rules.** `init` never rewrites a Maddox block that already exists in your `CLAUDE.md`, `AGENTS.md` or Cursor rule, so a project set up with an older release keeps the older wording. To pick up the current wording, delete the block that starts at `<!-- maddox-rules -->` and run `npx maddox-engine init` again. An older `.cursor/rules/maddox.mdc` also lacks the `alwaysApply: true` setting, so Cursor only used it when you named it in the chat; `init` prints the lines to add.
 
 If `maddox-engine` is not installed locally, `maddox init` skips wiring the Claude Code hook so it never leaves a slow `npx -y` command running on every edit.
 
@@ -170,22 +170,47 @@ If `maddox-engine` is not installed locally, `maddox init` skips wiring the Clau
 
 In a git repository it also offers the [git pre-commit hook](#git-pre-commit): it creates `.git/hooks/pre-commit`, or adds a marked block to a shell hook you already have, and running `init` again changes nothing. It leaves your hooks alone when `core.hooksPath` is set (Husky and similar), in a git worktree, or when the repository root is above the project folder, and prints the one line to add instead. Without an installed copy the hook runs `npx` with the exact version of Maddox that ran `init`, which is slower on each commit, and it switches to an installed copy as soon as there is one. Running `init` again refreshes that version inside the marked block and nothing else; `--dry-run` shows the old and new line. A hook line you added yourself is never changed: `init` tells you when it is unpinned or older. `--no-pre-commit` skips it.
 
-#### MCP server (Claude Code, Cursor, Windsurf, Codex, Antigravity)
+#### MCP server (Claude Code, Cursor, Codex, Windsurf, Antigravity)
 
-`maddox mcp` runs a local stdio MCP server so any MCP-capable coding agent can look up your real design tokens before writing styles and verify files afterward. It never writes your source files. Add to `.mcp.json` (or your IDE's MCP settings):
+`maddox mcp` runs a local stdio MCP server so any MCP-capable coding agent can look up your real design tokens before writing styles and verify files afterward. It never writes your source files.
+
+Each tool reads MCP servers from its own file. `maddox init` always writes `.mcp.json`, and writes the others when the project already uses that tool. To add one yourself, name it: `npx maddox-engine init --tools cursor,codex`.
+
+| Tool | MCP file in the project | Set up when `init` finds | Rules file it reads |
+|---|---|---|---|
+| Claude Code | `.mcp.json` | always | `CLAUDE.md`, or `AGENTS.md` when there is no `CLAUDE.md` |
+| Cursor | `.cursor/mcp.json` | `.cursor/` or `.cursorrules` | `AGENTS.md`, `.cursor/rules/*.mdc` |
+| Codex | `.codex/config.toml` | `.codex/` | `AGENTS.md` |
+| Windsurf, now Devin Desktop | `.devin/mcp_config.json` | `.devin/`, `.windsurf/` or `.windsurfrules` | `AGENTS.md`, `CLAUDE.md` |
+| Antigravity | `.agents/mcp_config.json` | `.agents/mcp_config.json`, `.agents/rules/` or `.agent/` | `AGENTS.md` |
+
+The entry is the same in every JSON file:
 
 ```json
 {
   "mcpServers": {
     "maddox": {
-      "command": "./node_modules/.bin/maddox",
-      "args": ["mcp"]
+      "command": "npx",
+      "args": ["-y", "maddox-engine@<version>", "mcp", "--prefer-local"]
     }
   }
 }
 ```
 
-Without an installed copy, `init` writes `npx` with its own exact version: `"args": ["-y", "maddox-engine@<version>", "mcp", "--prefer-local"]`. `--prefer-local` hands over to a copy you install in the project later. An entry you already have is never changed; if it is unpinned or older, `init` prints what to change.
+Codex uses TOML:
+
+```toml
+[mcp_servers.maddox]
+command = "npx"
+args = ["-y", "maddox-engine@<version>", "mcp", "--prefer-local"]
+```
+
+- **Version:** `init` writes the exact version that ran it. `--prefer-local` hands over to the copy installed in your project, so your lockfile still decides.
+- **Folder:** tools start the server from the folder you opened, which can be a subfolder. `npx` finds the installed copy from there. A path such as `./node_modules/.bin/maddox` does not work from a subfolder.
+- **Trust:** Codex, Grok Build and Antigravity only start servers from a project you have marked as trusted. Claude Code asks you to approve the server.
+- **Your own entries:** an entry you already have is never changed. If it is unpinned, older or uses a relative path, `init` prints what to change. It also leaves alone a file it can't edit safely, such as JSON with comments, and prints the text to add.
+- **Which folder to open:** `init` writes in the folder you run it in. If you open the repository root instead of the app in your editor, most of these tools won't see the app's files.
+- **Tested with:** Claude Code, Codex and Grok Build (Cursor's command line) on macOS. The Cursor editor, Devin Desktop and Antigravity follow their documentation, checked on 28 December 2026.
 
 Tools exposed (100% local, zero network calls; the first five are read-only):
 - `get_design_tokens` — lists project color, font-size, spacing, and motion tokens from `maddox.config.json`.
