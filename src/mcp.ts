@@ -48,7 +48,7 @@ const SERVER_INSTRUCTIONS = [
   "If a spec or request gives raw values, map each one to the nearest token and say which you used. Sizes and spacing always go to the nearest existing step: do not add size or spacing tokens, or use in-between classes such as p-4.5, unless the user asked for a new step. If no colour token is close (a status colour, say), add a named token for it to the theme file instead of using the raw value, and say so. Do not add maddox-ignore comments unless the user asked for that exception.",
   "After writing or editing styles, call check_code on the changed file (or pass proposed content) and fix any reported drift before finishing.",
   "When a person has queued visual edits from the Maddox Lens overlay, call list_visual_edits, make each change in the source using the named token, then call resolve_visual_edit once the source uses it.",
-  "Maddox never writes your source files. All tools run 100% locally with zero network calls, and the only file resolve_visual_edit writes is .maddox/lens-edits.json.",
+  "These tools never write your source files. They run 100% locally with zero network calls, and the only file resolve_visual_edit writes is .maddox/lens-edits.json.",
 ].join(" ");
 
 interface CachedProject {
