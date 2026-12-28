@@ -408,6 +408,8 @@ npx maddox-engine ./src ./src/app/globals.css --apply-fixes
 
 It's scoped deliberately narrow:
 
+- **A Tailwind class only ever becomes the same class with another name.** The utility, variants and opacity stay: `hover:bg-red-500/70` becomes `hover:bg-danger/70`, never a bare `var()`. Versions 0.14.0 to 0.15.5 broke this rule with strict checking on. If you used `--apply-fixes` with one of them, search your class lists for a bare `var(--color-` and undo it with git.
+- **A value or class that already matches your theme is never changed,** including a raw value that equals a token.
 - **Translucent colors are never applied.** `rgba(…, 0.5)` or `#12345680` would lose its transparency as a plain token, so it stays advisory-only.
 - **Opaque and translucent colors are never matched to each other.** `#ffffff` is not `rgba(255, 255, 255, 0.06)`, however close the channels are.
 - **A token is suggested only where its name fits.** A background isn't pointed at a token named for text (`--color-text-*`, `--color-ink`), and so on for text and borders. Names that say nothing about their use (`--color-brand`, `--color-hw-body`) fit anywhere.
