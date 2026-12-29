@@ -58,7 +58,8 @@ const HEX_RE = /(?<![&A-Za-z0-9])#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})(?![A
 // `rgb(0 0 0 / var(--tw-bg-opacity))` are token references, not literals.
 const COLOR_FUNCTION_RE = /(?<![A-Za-z0-9-])(?:rgba?|hsla?|oklch)\(\s*[-+.\d][^()]*\)/gi;
 const FONT_SIZE_RE = /font-size:\s*([\d.]+(?:px|rem|em))/gi;
-const NUMBER = "\\d*\\.?\\d+";
+// Digits can only be split one way here. `\d*\.?\d+` reads the same numbers, but tries every split of a long one.
+const NUMBER = "(?:\\d+(?:\\.\\d+)?|\\.\\d+)";
 const LENGTH = `${NUMBER}(?:px|rem|em)`;
 const JSX_FONT_SIZE_RE = new RegExp(
   `(?<![\\w-])fontSize\\s*:\\s*(?:(['"\`])(${LENGTH})\\1|(${NUMBER})(?=\\s*[,}\\n]))`,
@@ -174,10 +175,13 @@ function isZero(value: string): boolean {
 // `text-[#111]`, `borderColor: "#111"`. Shadows and others give no role.
 const ROLE_KEYWORD_RE = /(background(?:-color|Color)?|\bbg-|\bfill\b|border(?:-(?:top|right|bottom|left))?(?:-color|Color)?|\bstroke\b|outline(?:-color|Color)?|\bcolor\b|\btext-)/gi;
 
+const GRADIENT_CALL_RE = /(?:linear|radial|conic)-gradient\(/g;
+
 /** True when the position sits inside an unclosed `*-gradient(` on its line. */
 export function insideGradient(content: string, index: number): boolean {
   const prefix = linePrefix(content, index);
-  const start = prefix.search(/(?:linear|radial|conic)-gradient\((?![^]*(?:linear|radial|conic)-gradient\()/);
+  let start = -1;
+  for (const m of prefix.matchAll(GRADIENT_CALL_RE)) start = m.index;
   if (start === -1) return false;
   let depth = 0;
   for (const ch of prefix.slice(start)) {
@@ -282,10 +286,12 @@ function collectSpacingClasses(file: string, content: string, usages: RawUsage[]
   }
 }
 
+// The next two also match text that turns out not to be a comment or a declaration, without their group, so it is
+// passed over once. Failing instead would read the same text again from every later `/*` or `--` in it.
 // Not after a path character: the `/*` in "src/**/*.ts" is a glob.
-const BLOCK_COMMENT_RE = /(?<![\w*.@-])\/\*[\s\S]*?\*\//g;
+const BLOCK_COMMENT_RE = /(?<![\w*.@-])\/\*[\s\S]*?(\*\/|$)/g;
 const LINE_COMMENT_RE = /(^|[^:'"\\])\/\/[^\n]*/gm;
-const CUSTOM_PROPERTY_DECLARATION_RE = /--[\w-]+\s*:[^;{}\n]*;?/g;
+const CUSTOM_PROPERTY_DECLARATION_RE = /--[\w-]+(\s*:[^;{}\n]*;?)?/g;
 // A zero or one-millisecond duration is the "disable motion" idiom (reduced
 // motion rules, `duration: 0`), not a motion decision to compare to a token.
 const NO_OP_MOTION_SECONDS = 0.001;
@@ -328,9 +334,9 @@ function blank(text: string): string {
 // prose, the second is where a token's own value is defined.
 function maskNonUsage(content: string): string {
   return content
-    .replace(BLOCK_COMMENT_RE, blank)
+    .replace(BLOCK_COMMENT_RE, (match, close: string) => (close ? blank(match) : match))
     .replace(LINE_COMMENT_RE, (match, lead: string) => lead + blank(match.slice(lead.length)))
-    .replace(CUSTOM_PROPERTY_DECLARATION_RE, blank);
+    .replace(CUSTOM_PROPERTY_DECLARATION_RE, (match, declared?: string) => (declared ? blank(match) : match));
 }
 
 // Returns the value in seconds as a string, or null for a no-op or unreadable value.
@@ -361,15 +367,22 @@ function collectMotionTimings(file: string, content: string, re: RegExp, usages:
  */
 const TOKEN_REF_RE = /var\(\s*(--[\w-]+)/g;
 // A custom property definition (`--surface: var(--paper)`) defines a token;
-// it isn't a usage of one.
-const CUSTOM_PROPERTY_DEFINITION_RE = /--[\w-]+\s*:\s*[^;{}]*$/;
+// it isn't a usage of one. It runs from its colon (the group) to the next `;`, brace or line end.
+const DEFINITION_OR_END_RE = /--[\w-]+([^\S\n]*:)?|[;{}\n]/g;
 
 function collectTokenRefs(file: string, content: string, usages: RawUsage[]): void {
   TOKEN_REF_RE.lastIndex = 0;
+  DEFINITION_OR_END_RE.lastIndex = 0;
+  let boundary = DEFINITION_OR_END_RE.exec(content);
+  let inDefinition = false;
   let m: RegExpExecArray | null;
   while ((m = TOKEN_REF_RE.exec(content)) !== null) {
+    for (; boundary !== null && boundary.index < m.index; boundary = DEFINITION_OR_END_RE.exec(content)) {
+      if (boundary[1]) inDefinition = true;
+      else if (!boundary[0].startsWith("--")) inDefinition = false;
+    }
+    if (inDefinition) continue;
     const lineStart = lineStartAt(content, m.index);
-    if (CUSTOM_PROPERTY_DEFINITION_RE.test(content.slice(lineStart, m.index))) continue;
     usages.push({
       file,
       line: lineNumberAt(content, m.index),

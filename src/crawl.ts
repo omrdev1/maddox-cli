@@ -14,18 +14,21 @@ function isSameOrigin(href: string, pageUrl: URL): boolean {
   }
 }
 
-// Matches <link ... rel="stylesheet" ... href="..."> and the reverse
-// attribute order, case-insensitively, without a full HTML parser —
+// Matches <link ... rel="stylesheet" ... href="..."> in either attribute
+// order, case-insensitively, without a full HTML parser —
 // good enough for the handful of <link> tags a real page head has.
-const STYLESHEET_LINK_RE =
-  /<link\b[^>]*\brel=["']stylesheet["'][^>]*\bhref=["']([^"']+)["'][^>]*>|<link\b[^>]*\bhref=["']([^"']+)["'][^>]*\brel=["']stylesheet["'][^>]*>/gi;
+// The tag is matched first (its href may hold a `>`) and its attributes read from it, so no text is read more than a
+// few times. A tag that is never closed also matches, which passes over it once.
+const LINK_TAG_RE = /<link\b(?:[^>]*\bhref=["'][^"'>]*>[^"']*["'][^>]*>|[^>]*>?)/gi;
+const STYLESHEET_REL_RE = /\brel=["']stylesheet["']/i;
+const HREF_RE = /\bhref=["']([^"']+)["']/gi;
 
 function findStylesheetHrefs(html: string): string[] {
   const hrefs: string[] = [];
-  STYLESHEET_LINK_RE.lastIndex = 0;
-  let m: RegExpExecArray | null;
-  while ((m = STYLESHEET_LINK_RE.exec(html)) !== null) {
-    hrefs.push(m[1] ?? m[2]);
+  for (const [tag] of html.matchAll(LINK_TAG_RE)) {
+    if (!tag.endsWith(">") || !STYLESHEET_REL_RE.test(tag)) continue;
+    const href = [...tag.matchAll(HREF_RE)].pop()?.[1];
+    if (href) hrefs.push(href);
   }
   return hrefs;
 }

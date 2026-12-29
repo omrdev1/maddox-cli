@@ -6,7 +6,7 @@
 export type Rgb = [number, number, number];
 
 const HEX_RE = /^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
-const FUNCTION_RE = /^(rgba?|hsla?|oklch)\(\s*(.+?)\s*\)$/i;
+const FUNCTION_RE = /^(rgba?|hsla?|oklch)\(\s*(\S(?:.*\S)?)\s*\)$/i;
 // Tailwind v3 / shadcn `:root` tokens store HSL as bare triplets without `hsl()`,
 // e.g. `--primary: 263 70% 50%;` or `222.2 47.4% 11.2% / 0.8`.
 const BARE_HSL_RE = /^(\d+(?:\.\d+)?(?:deg)?)\s+(\d+(?:\.\d+)?)%\s+(\d+(?:\.\d+)?)%(?:\s*\/\s*[\d.]+%?)?$/i;

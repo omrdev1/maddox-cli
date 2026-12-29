@@ -2,7 +2,7 @@ import { parseAlpha, parseColor } from "./color.js";
 import { roleConflicts } from "./tokenRoles.js";
 import type { Finding } from "./types.js";
 
-const LENGTH_RE = /^-?(?:\d+\.?\d*|\.\d+)(?:px|rem|em)?$/i;
+const LENGTH_RE = /^-?(?:\d+(?:\.\d*)?|\.\d+)(?:px|rem|em)?$/i;
 // What a value may become: a token, a step on Tailwind's spacing scale or its 1px step, with a type hint inside a
 // Tailwind bracket or quotes for a JS number.
 const VALUE_FIX_RE = /^"?(?:(?:color|length):)?(?:var\(--[^\s()"'`;]+\)|calc\(var\(--spacing\)\*[\d.]+\)|1px)"?$/;
