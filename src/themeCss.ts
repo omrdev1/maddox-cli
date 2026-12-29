@@ -100,28 +100,30 @@ function isRootRule(prelude: string): boolean {
   return prelude.split(",").some((selector) => ROOT_SELECTORS.has(selector.trim()));
 }
 
-// Resolving spends from one allowance per stylesheet, in characters read, far above what any real theme needs, so the
-// work stays in line with the size of the file. Once it is gone, the references left are treated as unresolvable, like
-// any other that has no value.
+// Limits on resolving references, both far above what any real theme needs, so the time and memory it takes stay in line
+// with the size of the file. A reference past either one is treated as unresolvable, like any other that has no value.
+const MAX_CHAIN_LENGTH = 100;
+// Characters read and written while replacing references, counted over the whole file.
 const MIN_ALLOWANCE = 10_000_000;
-const ALLOWANCE_PER_CHARACTER = 100;
-const COST_PER_STEP = 100;
+const ALLOWANCE_PER_CHARACTER = 10;
+const COST_PER_REFERENCE = 100;
 
 interface Resolver {
   lookup: TokenMap;
   allowance: number;
 }
 
-function resolveReferences(value: string, resolver: Resolver, visiting: ReadonlySet<string>): string | null {
+function resolveReferences(value: string, resolver: Resolver, visiting: Set<string>): string | null {
   let result = value;
   for (let step = 0; ; step++) {
-    resolver.allowance -= COST_PER_STEP + result.length + visiting.size;
-    if (resolver.allowance < 0) return null;
     const match = VAR_RE.exec(result);
     if (!match) return result;
-    if (step === MAX_REFERENCE_DEPTH) return null;
+    resolver.allowance -= COST_PER_REFERENCE + result.length;
+    if (step === MAX_REFERENCE_DEPTH || resolver.allowance < 0) return null;
     const replacement = resolveVariable(match[1], match[2], resolver, visiting);
     if (replacement === null) return null;
+    resolver.allowance -= replacement.length;
+    if (resolver.allowance < 0) return null;
     result = result.slice(0, match.index) + replacement + result.slice(match.index + match[0].length);
   }
 }
@@ -130,11 +132,13 @@ function resolveVariable(
   name: string,
   fallback: string | undefined,
   resolver: Resolver,
-  visiting: ReadonlySet<string>
+  visiting: Set<string>
 ): string | null {
   const target = resolver.lookup[name];
-  if (target !== undefined && !visiting.has(name)) {
-    const resolved = resolveReferences(target, resolver, new Set([...visiting, name]));
+  if (target !== undefined && !visiting.has(name) && visiting.size < MAX_CHAIN_LENGTH) {
+    visiting.add(name);
+    const resolved = resolveReferences(target, resolver, visiting);
+    visiting.delete(name);
     if (resolved !== null) return resolved;
   }
   return fallback === undefined ? null : resolveReferences(fallback.trim(), resolver, visiting);

@@ -91,6 +91,28 @@ for (const [name, css] of themes) {
   test(`theme parsing is linear for ${name}`, () => assertLinear(() => parseThemeCss(css)));
 }
 
+const numberedTokens = (count: number, value: (i: number) => string) => Array.from({ length: count }, (_, i) => `--v${i}:${value(i)};`).join("");
+
+test("a chain of references of any length ends without an error, and other tokens are kept", () => {
+  const css = `:root{--plain:1px;--short:var(--plain);${numberedTokens(100_000, (i) => `var(--v${i + 1})`)}--v100000:red;--last:2px}`;
+  return assertLinear(() => {
+    const tokens = parseThemeCss(css);
+    assert.deepEqual([tokens["--plain"], tokens["--short"], tokens["--v0"], tokens["--last"]], ["1px", "1px", undefined, "2px"]);
+  });
+});
+
+test("a chain of references deeper than any real theme still resolves", () => {
+  assert.equal(parseThemeCss(`:root{${numberedTokens(50, (i) => `var(--v${i + 1})`)}--v50:red}`)["--v0"], "red");
+});
+
+test("the text that references expand to stays in proportion to the file, and plain tokens are always kept", () => {
+  const css = `:root{--big:${"x".repeat(100_000)};${numberedTokens(20_000, () => "a var(--big)")}--last:2px}`;
+  const tokens = parseThemeCss(css);
+  const expanded = Object.values(tokens).reduce((total, value) => total + value.length, 0);
+  assert.ok(expanded < 40 * css.length, `expanded to ${expanded} characters from ${css.length}`);
+  assert.equal(tokens["--last"], "2px");
+});
+
 test("colour parsing is linear for long whitespace", () => assertLinear(() => parseColor(`rgb(${" ".repeat(4_000)}x)}`)));
 
 test("checking a replacement is linear for a long number", () => assertLinear(() => isSafeReplacement(`${digits}.1.1px`, "var(--a)")));
