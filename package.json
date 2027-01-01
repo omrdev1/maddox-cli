@@ -45,6 +45,7 @@
     "scan": "tsx src/cli.ts",
     "lint": "tsc --noEmit",
     "test": "tsx --test test/*.test.ts",
+    "check:identity": "node scripts/check-commit-identity.mjs",
     "prepublishOnly": "npm run lint && npm test && npm run build",
     "prepare": "npm run build"
   },
